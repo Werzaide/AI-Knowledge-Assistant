@@ -349,10 +349,23 @@ function App() {
   }, []);
   useEffect(() => {
     if (!session) return;
-    const timeout = window.setTimeout(clearSession, Math.max(0, session.expires_at * 1000 - Date.now()));
+    let timeout: number | undefined;
     const expired = () => { clearSession(); setError('Your session expired or was revoked. Sign in again.'); };
+    const checkExpiry = () => {
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      const remaining = session.expires_at * 1000 - Date.now();
+      if (remaining <= 0) { expired(); return; }
+      // Browser timers use signed 32-bit delays; 30 days exceeds that limit.
+      timeout = window.setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647));
+    };
+    checkExpiry();
     window.addEventListener('knowledge-session-expired', expired);
-    return () => { window.clearTimeout(timeout); window.removeEventListener('knowledge-session-expired', expired); };
+    window.addEventListener('focus', checkExpiry);
+    return () => {
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      window.removeEventListener('knowledge-session-expired', expired);
+      window.removeEventListener('focus', checkExpiry);
+    };
   }, [session]);
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('knowledge-theme', theme); }, [theme]);
 
