@@ -14,6 +14,20 @@ A local retrieval-augmented generation (RAG) application for asking questions ab
 
 Python · FastAPI · React · TypeScript · PostgreSQL · pgvector · SQLite · Ollama · Docker
 
+## Screenshots
+
+**Document assistant** — Main workspace with local AI and PostgreSQL enabled.
+
+![Main workspace](docs/screenshots/dashboard.webp)
+
+**RAG response** — An answer grounded in the sample IT security policy, with numbered citations and expandable source passages.
+
+![RAG response with source citations](docs/screenshots/rag-answer.webp)
+
+**Account login** — Sign-in screen with persistent session option.
+
+<img src="docs/screenshots/login.webp" alt="Account sign-in screen" width="380">
+
 ## Quick start
 
 **Windows:** install Python 3.11/3.12 and Node.js 22 LTS. Clone the repository:
