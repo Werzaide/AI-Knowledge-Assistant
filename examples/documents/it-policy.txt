@@ -1,0 +1,3 @@
+Fictional employee handbook — IT security
+
+All employee accounts must use multi-factor authentication. Security incidents should be reported to the IT service desk within one hour of discovery. Company laptops must have full-disk encryption enabled. Passwords must not be shared with colleagues or stored in plain text.
