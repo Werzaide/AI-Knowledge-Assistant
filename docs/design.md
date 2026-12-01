@@ -18,7 +18,7 @@ These controls are limited: a valid citation does not prove a claim is supported
 
 ## Next steps
 
-- Replace the small-corpus SQLite vector scan with PostgreSQL and pgvector after measuring retrieval performance on larger document collections.
+- Benchmark PostgreSQL exact search and consider approximate vector indexes and connection pooling for larger corpora.
 - Introduce proper accounts, token rotation, upload quotas and rate limits before any public deployment.
 - Expand the evaluation with diverse documents, negative queries, adversarial instructions and human-rated claim support. Compare lexical, semantic and hybrid retrieval separately.
 - Add OCR for scanned PDFs and background indexing for large documents.
@@ -32,3 +32,7 @@ Automatic mode recognizes a small set of common broad questions in English and P
 The React frontend is built with Vite and served by FastAPI. The original static UI remains available as a fallback when a build is missing. Chat history is stored in the browser by workspace, with up to 30 conversations and 30 turns each. It includes retrieved excerpts; keep it private and clear it when no longer needed. Removing a document clears the current browser's history for that workspace but cannot erase copies in other browsers. No server-side conversation storage is added at this stage.
 
 Streamed deltas are marked as provisional until a final citation-number check. Uncited answers are explicitly labeled unverified; no citation is fabricated to make a response pass. This check is not entailment verification. A model may still make unsupported claims, and prompt injection remains possible. Real Ollama behavior must be evaluated separately from mocked API tests.
+
+## PostgreSQL backend
+
+PostgreSQL is an optional backend selected by DATABASE_URL. It uses GIN-indexed full-text search and pgvector cosine distance with model and dimension filtering. SQLite remains the default. Existing data can be migrated into an empty PostgreSQL database while preserving workspace tokens and document IDs. See [database setup](database.md).

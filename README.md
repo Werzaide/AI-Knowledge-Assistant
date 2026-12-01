@@ -2,7 +2,7 @@
 
 A local document assistant that combines keyword search, optional semantic retrieval and language-model answers with source citations. It supports PDF, DOCX, Markdown and text files.
 
-The React interface supports multiple conversations, document selection, light and dark themes, model status and streamed responses. Documents are stored locally in SQLite; no paid AI API is required.
+The React interface supports multiple conversations, document selection, light and dark themes, model status and streamed responses. Documents are stored locally using SQLite or PostgreSQL with pgvector; no paid AI API is required.
 
 ## Run locally
 
@@ -45,6 +45,10 @@ For a broad question, upload your own CV, select it, choose **Analyze document**
 
 The interface streams preliminary text and validates citation numbers at completion. Common grouped citations are normalized. Out-of-range citations trigger one retry; if they remain invalid or generation fails, source excerpts are shown instead. Answers without numbered citations are displayed as unverified, with the retrieved evidence and an explicit warning. Valid citation numbers do not guarantee factual correctness.
 
+## PostgreSQL and pgvector
+
+SQLite works without extra configuration. For PostgreSQL setup, native vector search and migration of existing local documents, see [database setup](docs/database.md). The API health endpoint reports the selected database.
+
 ## Development
 
 FastAPI serves the built frontend. To develop the React interface with hot reload, run Uvicorn on port 8000 in one terminal and the following in a second terminal:
@@ -70,7 +74,7 @@ docs/            Design and security notes
 docker compose up --build
 ```
 
-The image builds the React application and serves it via FastAPI. SQLite is persisted in a named volume. To use host Ollama, ensure it is reachable from the container (default `http://host.docker.internal:11434`). Do not expose the Ollama service to the public internet.
+The image builds the React application and serves it via FastAPI. SQLite is persisted in a named volume by default. To use host Ollama, ensure it is reachable from the container (default `http://host.docker.internal:11434`). Do not expose the Ollama service to the public internet.
 
 ### Tests
 
@@ -81,7 +85,7 @@ python -m examples.evaluate
 npm --prefix frontend run build
 ```
 
-GitHub Actions runs the frontend build, API tests and small retrieval evaluation. Model tests simulate Ollama responses; real model quality and speed depend on the machine and model. The evaluation is a smoke test, not a general benchmark.
+GitHub Actions runs the frontend build, API tests, PostgreSQL integration tests and small retrieval evaluation. Model tests simulate Ollama responses; real model quality and speed depend on the machine and model. The evaluation is a smoke test, not a general benchmark.
 
 ## Scope and privacy
 

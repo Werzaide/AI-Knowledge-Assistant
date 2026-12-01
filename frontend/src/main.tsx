@@ -46,6 +46,7 @@ function Workspace({ token, onToken, theme, onTheme }: {
   const [active, setActive] = useState(chats[0].id);
   const [docs, setDocs] = useState<DocumentInfo[]>([]);
   const [health, setHealth] = useState<AIStatus | null>(null);
+  const [database, setDatabase] = useState('');
   const [selected, setSelected] = useState('');
   const [scope, setScope] = useState<Question['scope']>('auto');
   const [generate, setGenerate] = useState(true);
@@ -77,8 +78,9 @@ function Workspace({ token, onToken, theme, onTheme }: {
   }
 
   async function refreshHealth() {
-    const info = await api<{ ai: AIStatus }>('/health');
+    const info = await api<{ ai: AIStatus; database: string }>('/health');
     setHealth(info.ai);
+    setDatabase(info.database);
     setGenerate(info.ai.chat_ready);
   }
 
@@ -180,7 +182,7 @@ function Workspace({ token, onToken, theme, onTheme }: {
         <form onSubmit={connect}><input aria-label="Workspace token" type="password" placeholder="Existing token" value={otherToken} onChange={event => setOtherToken(event.target.value)} required disabled={busy}/><button disabled={busy}>Connect</button></form>
         <button disabled={busy} onClick={() => { if (confirm('Save your current token before creating another workspace.')) void run(async () => onToken((await api<{token: string}>('/workspaces', '', {method: 'POST'})).token)); }}>New workspace</button>
       </details>
-      <div className="sidebar-footer"><button disabled={busy} onClick={onTheme}>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</button><span>v0.2</span></div>
+      <div className="sidebar-footer"><button disabled={busy} onClick={onTheme}>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</button><span>v0.3 · {database || 'local'}</span></div>
     </aside>
     <main className="main">
       <header className="top"><div><strong>{current.title}</strong><small>{selected ? docs.find(doc => doc.id === selected)?.filename : 'All indexed documents'}</small></div>

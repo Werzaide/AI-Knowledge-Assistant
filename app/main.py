@@ -13,7 +13,7 @@ from typing import Literal, Annotated
 from .assistant import answer_events, model_status, prepare
 from .documents import MAX_BYTES, chunk_pages, extract
 from .ollama import ModelError, Ollama
-from .store import Store
+from .database import open_store
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,10 +26,10 @@ class Question(BaseModel):
     history: list[Annotated[str, Field(max_length=1000)]] = Field(default_factory=list, max_length=4)
 
 
-def create_app(db_path=None, provider=None):
-    store = Store(db_path or os.getenv('DATABASE_PATH', str(ROOT / 'data' / 'knowledge.db')))
+def create_app(db_path=None, provider=None, storage=None):
+    store = storage if storage is not None else open_store(db_path)
     model = provider or Ollama()
-    api = FastAPI(title='AI Knowledge Assistant', version='0.2.0')
+    api = FastAPI(title='AI Knowledge Assistant', version='0.3.0')
     bearer = HTTPBearer(auto_error=False)
 
     def workspace(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
@@ -41,7 +41,7 @@ def create_app(db_path=None, provider=None):
     @api.get('/api/health')
     def health():
         status = model_status(model)
-        return {'status': 'ok', 'ollama_enabled': status['chat_ready'], 'ai': status}
+        return {'status': 'ok', 'ollama_enabled': status['chat_ready'], 'ai': status, 'database': getattr(store, 'backend', 'sqlite')}
 
     @api.post('/api/workspaces', status_code=201)
     def new_workspace():
