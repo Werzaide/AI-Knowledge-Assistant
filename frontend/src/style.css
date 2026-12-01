@@ -100,7 +100,9 @@ textarea { resize: vertical; flex: 1; min-width: 0; min-height: 54px; }
 .auth-card h1 { font-size: 1.65rem; }
 .auth-form { display: grid; gap: 12px; margin: 20px 0; }
 .auth-form label { display: grid; gap: 6px; }
-.auth-form input { width: 100%; padding: 10px 12px; }
+.auth-form input:not([type="checkbox"]) { width: 100%; padding: 10px 12px; }
+.auth-form label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.auth-form .check input[type="checkbox"] { width: 16px; height: 16px; margin: 0; padding: 0; flex: 0 0 16px; accent-color: var(--accent); }
 .auth-form details { padding: 10px 0; }
 .auth-form details label { margin-top: 12px; }
 
