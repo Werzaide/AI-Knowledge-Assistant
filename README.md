@@ -33,7 +33,7 @@ ollama pull qwen2.5:3b
 ollama pull nomic-embed-text
 ```
 
-The backend automatically checks whether Ollama is reachable and the configured models are installed. Click **Refresh** in the UI after the downloads finish. In automatic mode, no server restart is needed. Click **Reindex** beside previously uploaded documents to generate embeddings for their existing passages.
+The backend automatically checks whether Ollama is reachable and the configured models are installed. Click **Refresh** in the UI after the downloads finish. The assistant uses Ollama automatically when available and falls back to source excerpts when it is unavailable. No server restart is needed in automatic mode. Click **Reindex** beside previously uploaded documents to generate embeddings for their existing passages.
 
 The default models and endpoint are configurable with `OLLAMA_CHAT_MODEL`, `OLLAMA_EMBED_MODEL` and `OLLAMA_URL` (default: `http://localhost:11434`). Set `ENABLE_OLLAMA=0` to explicitly disable AI; the default is `auto`. Only configure endpoints you trust: text is sent to the configured model service.
 
@@ -41,7 +41,7 @@ The default models and endpoint are configurable with `OLLAMA_CHAT_MODEL`, `OLLA
 
 Upload `examples/documents/leave-policy.txt` and ask **How many annual leave days do employees receive?** The retrieved evidence contains the answer (25 working days).
 
-For a broad question, upload your own CV, select it, choose **Analyze document**, and ask **Based on my CV, what jobs could I apply for?** Local AI is needed to generate recommendations. The document mode includes the full context of small documents and a bounded sample of longer ones; the UI indicates when context is truncated. The model must cite source evidence and label recommendations as inferences. It does not search for current job openings.
+For a broad question, upload your own CV, select it, and ask **Based on my CV, what jobs could I apply for?** Local AI is needed to generate recommendations. Automatic document analysis includes the full context of small documents and a bounded sample of longer ones; the UI indicates when context is truncated. The model must cite source evidence and label recommendations as inferences. It does not search for current job openings.
 
 The interface streams preliminary text and validates citation numbers at completion. Common grouped citations are normalized. Out-of-range citations trigger one retry; if they remain invalid or generation fails, source excerpts are shown instead. Answers without numbered citations are displayed as unverified, with the retrieved evidence and an explicit warning. Valid citation numbers do not guarantee factual correctness.
 

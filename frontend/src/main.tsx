@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { FormEvent } from 'react';
 import { api, askStream } from './api';
-import type { AIStatus, Answer, DocumentInfo, Question, Source } from './api';
+import type { AIStatus, Answer, DocumentInfo, Source } from './api';
 import './style.css';
 
 type Turn = { question: string; result: Answer };
@@ -54,8 +54,6 @@ function Workspace({ session, onLogout, theme, onTheme }: {
   const [health, setHealth] = useState<AIStatus | null>(null);
   const [database, setDatabase] = useState('');
   const [selected, setSelected] = useState('');
-  const [scope, setScope] = useState<Question['scope']>('auto');
-  const [generate, setGenerate] = useState(true);
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -80,7 +78,6 @@ function Workspace({ session, onLogout, theme, onTheme }: {
     const info = await api<{ ai: AIStatus; database: string }>('/health');
     setHealth(info.ai);
     setDatabase(info.database);
-    setGenerate(info.ai.chat_ready);
   }
 
   async function fetchHistory() {
@@ -207,12 +204,11 @@ function Workspace({ session, onLogout, theme, onTheme }: {
     event.preventDefault();
     const text = question.trim();
     if (!text || busy || loadingHistory || unsaved) return;
-    if (scope === 'document' && !selected && docs.length !== 1) { setError('Select a document to analyze.'); return; }
     await run(async () => {
       setPendingQuestion(text); setDraft(''); setDraftSources([]);
       try {
         const result = await askStream(token, {
-          question: text, generate, scope, document_id: selected || null,
+          question: text, generate: true, scope: 'auto', document_id: selected || null,
           history: current.turns.slice(-4).map(turn => turn.question),
         }, event => {
           if (event.type === 'delta') setDraft(value => value + event.text);
@@ -290,7 +286,7 @@ function Workspace({ session, onLogout, theme, onTheme }: {
     </aside>
     <main className="main">
       <header className="top"><div><strong>{current.title}</strong><small>{selected ? docs.find(doc => doc.id === selected)?.filename : 'All indexed documents'}</small></div>
-        <div className="health"><button className={'status-pill ' + (health?.chat_ready ? 'ready' : '')} onClick={() => setShowSetup(value => !value)}>{health?.chat_ready ? '● Local AI ready' : '○ Keyword mode'}</button><button disabled={busy} onClick={() => run(refreshHealth)}>Refresh</button></div>
+        <div className="health"><button className={'status-pill ' + (health?.chat_ready ? 'ready' : '')} onClick={() => setShowSetup(value => !value)}>{health?.chat_ready ? '● Local AI ready' : '○ Search only'}</button><button disabled={busy} onClick={() => run(refreshHealth)}>Refresh</button></div>
       </header>
       {(showSetup || (health && !health.chat_ready)) && <section className="setup">
         <div><strong>Local AI setup</strong><p>{health?.message || 'Check the Ollama connection.'}</p><small>Chat: {health?.chat_model || '—'} · Embeddings: {health?.embedding_model || '—'}</small></div>
@@ -301,7 +297,7 @@ function Workspace({ session, onLogout, theme, onTheme }: {
       <div ref={scrollRef} className="chat-scroll">
         {!current.turns.length && !pendingQuestion && <section className="welcome"><div className="welcome-mark">K</div><h1>What would you like to know?</h1><p>Search your documents, summarize their contents, or ask for recommendations supported by the evidence.</p>
           <div className="suggestions">{['Summarize this document.', 'What are the key points?', 'Based on my CV, what jobs could I apply for?'].map(text =>
-            <button disabled={busy} key={text} onClick={() => {setQuestion(text); setScope('document');}}>{text}</button>)}</div></section>}
+            <button disabled={busy} key={text} onClick={() => { setQuestion(text); }}>{text}</button>)}</div></section>}
         {current.turns.map((turn, index) => <div className="turn" key={index}><div className="user-message">{turn.question}</div><Result answer={turn.result}/></div>)}
         {pendingQuestion && <div className="turn"><div className="user-message">{pendingQuestion}</div><div className="assistant-message"><div className="message-label">{draft ? 'Generating · citations pending' : 'Retrieving evidence…'}</div><div className="answer-text">{draft || 'Working on your question…'}</div><Evidence sources={draftSources}/></div></div>}
       </div>
@@ -310,8 +306,7 @@ function Workspace({ session, onLogout, theme, onTheme }: {
         {unsaved && <p className="notice">Conversation not saved. <button disabled={busy} onClick={() => void run(() => saveChat(current))}>Retry save</button> or start a new conversation.</p>}
         <form onSubmit={submit}>
           <div className="options"><label>Document <select value={selected} disabled={busy} onChange={event => setSelected(event.target.value)}><option value="">All documents</option>{docs.map(doc => <option key={doc.id} value={doc.id}>{doc.filename}</option>)}</select></label>
-            <label>Mode <select value={scope} disabled={busy} onChange={event => setScope(event.target.value as Question['scope'])}><option value="auto">Automatic</option><option value="search">Search passages</option><option value="document">Analyze document</option></select></label>
-            <label className="check"><input type="checkbox" checked={generate && !!health?.chat_ready} disabled={busy || !health?.chat_ready} onChange={event => setGenerate(event.target.checked)}/> Local AI</label></div>
+          </div>
           <div className="input-row"><textarea aria-label="Question" rows={2} maxLength={1000} value={question} onChange={event => setQuestion(event.target.value)} placeholder="Ask a question about your documents…" required disabled={busy}/><button className="primary send" type="submit" disabled={busy || loadingHistory || unsaved || !question.trim()}>{busy ? 'Working…' : 'Send'}</button></div>
         </form>
         <p className="small muted center">Check the cited passages. Model output can be inaccurate.</p>

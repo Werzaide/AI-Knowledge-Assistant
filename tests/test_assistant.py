@@ -275,3 +275,17 @@ def test_retry_repairs_invalid_citation(tmp_path):
     response = ask(client, headers)
     assert response['mode'] == 'generated'
     assert response['answer'] == 'Annual leave is 25 days [1].'
+
+
+@pytest.mark.parametrize('question', ['What are the key points?', 'Quais são os pontos principais?'])
+def test_automatic_key_points(tmp_path, question):
+    client = client_for(tmp_path, FakeModel())
+    headers = workspace(client)
+    doc = upload(client, headers).json()
+    result = client.post('/api/ask', headers=headers, json={
+        'question': question, 'document_id': doc['id'],
+        'scope': 'auto', 'generate': True,
+    }).json()
+    assert result['retrieval'] == 'document'
+    assert result['mode'] == 'generated'
+    assert result['sources'][0]['document_id'] == doc['id']

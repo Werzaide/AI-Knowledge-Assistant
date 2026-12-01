@@ -7,7 +7,8 @@ BROAD = re.compile(
     r'curriculum|resume|cv|jobs?|career|skills|strengths|weaknesses|'
     r'resume|resumo|resumir|analisa|analisar|recomenda|recomendar|'
     r'currículo|empregos?|carreira|competências|melhorar)\b|'
-    r'what (?:do you )?think|o que achas|o que pensas|que vagas', re.I)
+    r'what (?:do you )?think|o que achas|o que pensas|que vagas|'
+    r'\b(?:key points|main points|pontos principais|pontos-chave)\b', re.I)
 MAX_CONTEXT = 12_000
 
 
@@ -122,7 +123,7 @@ def answer_events(model, body, prepared):
     mode = 'extractive'
     warning = None
     if not sources:
-        answer = 'No matching passages were found. Select a document and use Analyze document for broader questions.'
+        answer = 'No matching passages were found. Select a specific document or try a broader question, such as asking for a summary.'
         mode = 'no_match'
     else:
         answer = '\n\n'.join(f'[{source["number"]}] {source["text"]}' for source in sources)
