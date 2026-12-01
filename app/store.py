@@ -80,22 +80,22 @@ class Store:
 
     def list(self, workspace):
         with self.connect() as db:
-            return [dict(row) for row in db.execute('SELECT d.id,d.filename,d.created_at,count(c.id) AS chunks FROM documents d LEFT JOIN chunks c ON c.document_id=d.id WHERE d.workspace=? GROUP BY d.id ORDER BY d.created_at DESC,d.id', (workspace,))]
+            return [dict(row) for row in db.execute('SELECT d.id,d.filename,d.created_at,count(c.id) AS chunks, count(c.embedding) AS embedded_chunks FROM documents d LEFT JOIN chunks c ON c.document_id=d.id WHERE d.workspace=? GROUP BY d.id ORDER BY d.created_at DESC,d.id', (workspace,))]
 
     def delete(self, workspace, doc_id):
         with self.connect() as db:
             return db.execute('DELETE FROM documents WHERE id=? AND workspace=?', (doc_id, workspace)).rowcount == 1
 
-    def search(self, workspace, question, vector=None, model=None, limit=5):
+    def search(self, workspace, question, vector=None, model=None, limit=5, document_id=None):
         words = terms(question)
         lexical, semantic = [], []
         with self.connect() as db:
             if words:
                 # Only tokens constructed from alphanumeric words enter the FTS expression.
                 query = ' OR '.join('"' + word + '"' for word in words)
-                lexical = [dict(row) for row in db.execute('SELECT c.id,c.page,c.text,d.filename,d.id AS document_id FROM search_index JOIN chunks c ON c.id=search_index.rowid JOIN documents d ON d.id=c.document_id WHERE search_index MATCH ? AND d.workspace=? ORDER BY bm25(search_index),c.id LIMIT 30', (query, workspace))]
+                lexical = [dict(row) for row in db.execute('SELECT c.id,c.page,c.text,d.filename,d.id AS document_id FROM search_index JOIN chunks c ON c.id=search_index.rowid JOIN documents d ON d.id=c.document_id WHERE search_index MATCH ? AND d.workspace=? AND (? IS NULL OR d.id=?) ORDER BY bm25(search_index),c.id LIMIT 30', (query, workspace, document_id, document_id))]
             if vector:
-                for row in db.execute('SELECT c.id,c.page,c.text,c.embedding,d.filename,d.id AS document_id FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.workspace=? AND c.embedding_model=?', (workspace, model)):
+                for row in db.execute('SELECT c.id,c.page,c.text,c.embedding,d.filename,d.id AS document_id FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.workspace=? AND c.embedding_model=? AND (? IS NULL OR d.id=?)', (workspace, model, document_id, document_id)):
                     item = dict(row)
                     score = cosine(vector, json.loads(item.pop('embedding')))
                     if score >= 0.45:
@@ -109,3 +109,19 @@ class Store:
                 items[key] = item
                 scores[key] = scores.get(key, 0) + 1 / (60 + rank)
         return [items[key] for key in sorted(scores, key=lambda key: (-scores[key], key))[:limit]]
+
+
+    def document_chunks(self, workspace, document_id):
+        with self.connect() as db:
+            return [dict(row) for row in db.execute(
+                'SELECT c.id,c.page,c.text,d.filename,d.id AS document_id FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.workspace=? AND d.id=? ORDER BY c.id',
+                (workspace, document_id))]
+
+    def set_embeddings(self, workspace, document_id, chunks, vectors, model):
+        if len(chunks) != len(vectors):
+            raise ValueError('Embedding count does not match passage count.')
+        with self.connect() as db:
+            for chunk, vector in zip(chunks, vectors):
+                db.execute(
+                    'UPDATE chunks SET embedding=?,embedding_model=? WHERE id=? AND document_id IN (SELECT id FROM documents WHERE workspace=? AND id=?)',
+                    (json.dumps(vector), model, chunk['id'], workspace, document_id))

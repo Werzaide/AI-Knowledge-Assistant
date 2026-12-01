@@ -1,4 +1,6 @@
 import io
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -132,7 +134,8 @@ def test_invalid_citation_and_offline_fallback(tmp_path):
 def test_static_ui(tmp_path):
     client = client_for(tmp_path)
     assert 'Knowledge Assistant' in client.get('/').text
-    assert client.get('/app.js').status_code == 200
+    script = re.search(r'<script[^>]+src="([^"]+)"', client.get('/').text)
+    assert script and client.get(script.group(1)).status_code == 200
 
 
 def test_fixture_retrieval(tmp_path):
@@ -142,3 +145,93 @@ def test_fixture_retrieval(tmp_path):
         assert upload(client, headers, path.name, path.read_bytes()).status_code == 201
     for question, filename in [('annual leave days', 'leave-policy.txt'), ('multi-factor authentication', 'it-policy.txt'), ('incident reporting', 'it-policy.txt')]:
         assert ask(client, headers, question)['sources'][0]['filename'] == filename
+
+
+
+def test_document_overview_supports_open_questions(tmp_path):
+    client = client_for(tmp_path, FakeModel('A junior developer role is a reasonable option [1].'))
+    headers = workspace(client)
+    doc = upload(client, headers, 'cv.txt', b'Python developer. Experience with Django and SQL.').json()
+    response = client.post('/api/ask', headers=headers, json={
+        'question': 'What jobs could I apply for?', 'document_id': doc['id'], 'scope': 'auto',
+    })
+    assert response.status_code == 200
+    result = response.json()
+    assert result['retrieval'] == 'document'
+    assert result['sources'][0]['filename'] == 'cv.txt'
+    assert result['mode'] == 'generated'
+
+
+def test_selected_document_isolation(tmp_path):
+    client = client_for(tmp_path)
+    one, two = workspace(client), workspace(client)
+    doc1 = upload(client, one, 'first.txt', b'Annual leave policy: 25 days.').json()
+    doc2 = upload(client, two, 'second.txt', b'Annual leave policy: 10 days.').json()
+    assert client.post('/api/ask', headers=one, json={
+        'question': 'annual leave', 'document_id': doc2['id'],
+    }).status_code == 404
+    assert client.post('/api/documents/' + doc2['id'] + '/reindex', headers=one).status_code == 404
+    result = client.post('/api/ask', headers=one, json={
+        'question': 'Summarize', 'scope': 'document', 'document_id': doc1['id'],
+    }).json()
+    assert len(result['sources']) == 1 and '25 days' in result['sources'][0]['text']
+
+
+def test_reindex_existing_document(tmp_path):
+    model = FakeModel()
+    model.enabled = False
+    client = client_for(tmp_path, model)
+    headers = workspace(client)
+    doc = upload(client, headers).json()
+    assert not doc['semantic']
+    assert client.get('/api/health').json()['ai']['chat_ready'] is False
+    assert client.post('/api/documents/' + doc['id'] + '/reindex', headers=headers).status_code == 503
+    model.enabled = True
+    assert client.post('/api/documents/' + doc['id'] + '/reindex', headers=headers).json()['embedded_chunks'] == 1
+    assert client.get('/api/documents', headers=headers).json()[0]['embedded_chunks'] == 1
+    assert client.get('/api/health').json()['ai']['chat_ready'] is True
+
+
+def test_stream_and_final_citations(tmp_path):
+    class StreamingModel(FakeModel):
+        def stream_answer(self, question, sources):
+            yield 'A possible answer '
+            yield '[99].'
+
+    client = client_for(tmp_path, StreamingModel())
+    headers = workspace(client)
+    upload(client, headers)
+    response = client.post('/api/ask/stream', headers=headers, json={'question': 'annual leave'})
+    events = [json.loads(line) for line in response.text.splitlines()]
+    assert events[0]['type'] == 'sources'
+    assert [event['text'] for event in events if event['type'] == 'delta'] == ['A possible answer ', '[99].']
+    assert events[-1]['type'] == 'done'
+    assert events[-1]['mode'] == 'extractive'
+    assert '[99]' not in events[-1]['answer']
+    assert events[-1]['warning']
+
+
+def test_document_scope_requires_selection_for_multiple_docs(tmp_path):
+    client = client_for(tmp_path)
+    headers = workspace(client)
+    upload(client, headers)
+    upload(client, headers, 'other.txt', b'Another document.')
+    assert client.post('/api/ask', headers=headers, json={'question': 'Summarize', 'scope': 'document'}).status_code == 422
+
+
+def test_ollama_auto_detection(monkeypatch):
+    import httpx
+    from app.ollama import Ollama
+
+    monkeypatch.delenv('ENABLE_OLLAMA', raising=False)
+    monkeypatch.setenv('OLLAMA_CHAT_MODEL', 'qwen2.5:3b')
+    monkeypatch.setenv('OLLAMA_EMBED_MODEL', 'nomic-embed-text')
+    real_client = httpx.Client
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={
+        'models': [{'name': 'qwen2.5:3b'}, {'name': 'nomic-embed-text:latest'}],
+    }))
+    monkeypatch.setattr('app.ollama.httpx.Client', lambda **kwargs: real_client(transport=transport, **kwargs))
+    status = Ollama().status()
+    assert status['reachable'] and status['chat_ready'] and status['embedding_ready']
+    monkeypatch.setenv('ENABLE_OLLAMA', '0')
+    assert Ollama().status()['chat_ready'] is False

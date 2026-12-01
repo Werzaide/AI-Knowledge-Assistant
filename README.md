@@ -1,93 +1,90 @@
 # AI Knowledge Assistant
 
-A local document question-answering application. Upload PDF, DOCX, Markdown or text files, search their contents, and optionally generate answers with an Ollama language model. Responses include numbered source passages and PDF page numbers.
+A local document assistant that combines keyword search, optional semantic retrieval and language-model answers with source citations. It supports PDF, DOCX, Markdown and text files.
 
-The application works without an API key or a language model in keyword-search mode. Documents are processed locally and their extracted text is stored in SQLite. An optional Ollama instance supplies embeddings and generated answers.
+The React interface supports multiple conversations, document selection, light and dark themes, model status and streamed responses. Documents are stored locally in SQLite; no paid AI API is required.
 
 ## Run locally
 
-Python 3.11 or 3.12 is recommended. On Windows, open PowerShell in the project directory:
+Requires Python 3.11 or 3.12 and Node.js 22 LTS (with npm). In PowerShell, from the project directory:
 
 ```powershell
+git clone https://github.com/Werzaide/AI-Knowledge-Assistant.git
+cd AI-Knowledge-Assistant
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+npm.cmd --prefix frontend install
+npm.cmd --prefix frontend run build
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-On Linux or macOS:
+If you have already cloned the project and created the virtual environment, run `git pull`, the two npm commands, and restart Uvicorn. Your local SQLite database and workspace token are preserved.
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
+On Linux/macOS, use `python3 -m venv .venv`, `source .venv/bin/activate`, `python -m pip install -r requirements.txt`, and `npm` instead of `npm.cmd`. Start Uvicorn with `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`.
 
-Open <http://127.0.0.1:8000>. Upload the fictional `examples/documents/leave-policy.txt` file and ask **How many annual leave days do employees receive?** The retrieved passage contains the answer (25 working days). No model is needed for this example.
+Open <http://127.0.0.1:8000>. Without a React build, FastAPI serves the original basic interface as a fallback. Build the frontend before starting the server to use the new interface.
 
-FastAPI's interactive API documentation is available at <http://127.0.0.1:8000/docs>.
+### Enable local AI
 
-## Enable local AI
-
-Install [Ollama](https://ollama.com/) and start its local service. Download the models:
+Install [Ollama](https://ollama.com/download) and start it. In a separate terminal:
 
 ```bash
 ollama pull qwen2.5:3b
 ollama pull nomic-embed-text
 ```
 
-In PowerShell, stop the application and restart it with:
+The backend automatically checks whether Ollama is reachable and the configured models are installed. Click **Refresh** in the UI after the downloads finish. In automatic mode, no server restart is needed. Click **Reindex** beside previously uploaded documents to generate embeddings for their existing passages.
 
-```powershell
-$env:ENABLE_OLLAMA = "1"
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+The default models and endpoint are configurable with `OLLAMA_CHAT_MODEL`, `OLLAMA_EMBED_MODEL` and `OLLAMA_URL` (default: `http://localhost:11434`). Set `ENABLE_OLLAMA=0` to explicitly disable AI; the default is `auto`. Only configure endpoints you trust: text is sent to the configured model service.
+
+### Try it
+
+Upload `examples/documents/leave-policy.txt` and ask **How many annual leave days do employees receive?** The retrieved evidence contains the answer (25 working days).
+
+For a broad question, upload your own CV, select it, choose **Analyze document**, and ask **Based on my CV, what jobs could I apply for?** Local AI is needed to generate recommendations. The document mode includes the full context of small documents and a bounded sample of longer ones; the UI indicates when context is truncated. The model must cite source evidence and label recommendations as inferences. It does not search for current job openings.
+
+The interface streams preliminary text and validates citation numbers at completion. If generation fails or citations are missing or invalid, the final answer shows source excerpts instead. Valid citation numbers do not guarantee factual correctness.
+
+## Development
+
+FastAPI serves the built frontend. To develop the React interface with hot reload, run Uvicorn on port 8000 in one terminal and the following in a second terminal:
+
+```bash
+npm --prefix frontend run dev
 ```
 
-On Linux/macOS, set `export ENABLE_OLLAMA=1` before launching Uvicorn. Re-upload previously indexed documents to add embeddings (remove the old copy first). The default Ollama endpoint is `http://localhost:11434`; model names and the endpoint can be configured through `OLLAMA_CHAT_MODEL`, `OLLAMA_EMBED_MODEL` and `OLLAMA_URL`.
+Open the URL printed by Vite. Its local development proxy forwards `/api` to FastAPI. API documentation is available at <http://127.0.0.1:8000/docs>.
 
-When enabled, the application combines keyword and vector search and passes retrieved passages to the model. If the model is unavailable or returns invalid citation numbers, the original excerpts are displayed instead. A generated answer may still misinterpret a valid citation; always review its sources.
+```text
+app/             FastAPI, retrieval, document parsing, SQLite and Ollama
+frontend/src/    React and TypeScript
+static/          Original no-build UI fallback
+examples/        Fictional documents and retrieval evaluation
+tests/           API and pipeline tests
+docs/            Design and security notes
+```
 
-## Docker
+### Docker
 
 ```bash
 docker compose up --build
 ```
 
-Open the same local URL. The Compose configuration defaults to keyword mode and persists SQLite in a named volume. To use host Ollama, set `ENABLE_OLLAMA=1` before launching Compose and ensure the Ollama service is reachable from the container at `OLLAMA_URL`. Its default address inside Compose is `http://host.docker.internal:11434`. Keep the model service private and do not expose it directly to the internet.
+The image builds the React application and serves it via FastAPI. SQLite is persisted in a named volume. To use host Ollama, ensure it is reachable from the container (default `http://host.docker.internal:11434`). Do not expose the Ollama service to the public internet.
 
-## Implementation
-
-```text
-app/          FastAPI, document parsing, SQLite and Ollama client
-frontend/     TypeScript source
-static/       Browser UI and compiled JavaScript
-examples/     Fictional documents and retrieval evaluation
-tests/        API and pipeline tests
-docs/         Design decisions and limitations
-```
-
-The first version uses SQLite FTS5 with English stemming, optional cosine similarity over locally stored embeddings, and reciprocal rank fusion. The browser interface uses TypeScript without a framework. The compiled JavaScript is included, so running the app does not require Node.js.
-
-To rebuild the frontend with a local TypeScript compiler (`tsc`):
-
-```bash
-tsc --project tsconfig.json
-```
-
-See [design notes](docs/design.md) for retrieval, security boundaries and planned improvements.
-
-## Tests and evaluation
-
-After activating the virtual environment (or using its Python executable directly):
+### Tests
 
 ```bash
 python -m pip install -r requirements-dev.txt
 python -m pytest -q
 python -m examples.evaluate
+npm --prefix frontend run build
 ```
 
-The evaluation checks top-ranked evidence for six questions across two small fictional documents and a no-match question. It is a retrieval smoke test, not a measure of model accuracy. The automated tests exercise the local API, document isolation, file validation, chunking and fallback logic; model calls are simulated.
+GitHub Actions runs the frontend build, API tests and small retrieval evaluation. Model tests simulate Ollama responses; real model quality and speed depend on the machine and model. The evaluation is a smoke test, not a general benchmark.
 
-## Scope
+## Scope and privacy
 
-This is a local development prototype, not a production document service. It has bearer-token workspace isolation, not a full account system. The app does not perform OCR, verify the truth of generated answers, or defend against every prompt injection. Do not upload untrusted or confidential documents to a shared instance. The SQLite database is excluded from Git.
+This is a local development prototype, not a production service. Workspace tokens isolate document queries, but there are no user accounts or rate limits. Conversation history (including source excerpts) is stored in this browser, not synchronized across devices. Clearing history removes its saved copy from the browser; removing a document also clears this workspace's history in the current browser. Old copies may remain in other browser profiles or backups.
+
+The model has no executable tools, but prompt injection can still affect output. There is no OCR for scanned PDFs, and there is no guarantee of accurate generated answers. See [design notes](docs/design.md) for limitations.
