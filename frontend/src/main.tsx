@@ -390,7 +390,7 @@ function App() {
         <label>Previous workspace token<input type="password" value={legacy} onChange={event => setLegacy(event.target.value)} maxLength={128} autoComplete="off" disabled={busy}/></label>
         <p className="small muted">Your previous token is detected automatically in this browser. Import keeps your documents and invalidates the old token.</p>
       </details></>}
-      <label className="check"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} disabled={busy}/> Remember me for 30 days</label>
+      <label className="remember-me" htmlFor="remember-me"><input id="remember-me" type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} disabled={busy}/><span>Remember me for 30 days</span></label>
       {error && <p className="error" role="alert">{error}</p>}
       <button className="primary full" disabled={busy} type="submit">{busy ? 'Working…' : registering ? 'Create account' : 'Sign in'}</button>
     </form>

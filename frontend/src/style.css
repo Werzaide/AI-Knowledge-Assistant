@@ -99,10 +99,11 @@ textarea { resize: vertical; flex: 1; min-width: 0; min-height: 54px; }
 .auth-card .brand { margin-bottom: 24px; }
 .auth-card h1 { font-size: 1.65rem; }
 .auth-form { display: grid; gap: 12px; margin: 20px 0; }
-.auth-form label { display: grid; gap: 6px; }
+.auth-form label:not(.remember-me) { display: grid; gap: 6px; }
 .auth-form input:not([type="checkbox"]) { width: 100%; padding: 10px 12px; }
-.auth-form label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-.auth-form .check input[type="checkbox"] { width: 16px; height: 16px; margin: 0; padding: 0; flex: 0 0 16px; accent-color: var(--accent); }
+.auth-form .remember-me { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center; justify-items: start; gap: 8px; cursor: pointer; }
+.auth-form .remember-me input[type="checkbox"] { width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--accent); }
+.auth-form .remember-me span { line-height: 1.4; }
 .auth-form details { padding: 10px 0; }
 .auth-form details label { margin-top: 12px; }
 
