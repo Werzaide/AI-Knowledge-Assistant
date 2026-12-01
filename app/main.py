@@ -59,7 +59,7 @@ def create_app(db_path=None, provider=None, storage=None, *, allow_legacy=False)
     conversations = ConversationStore(store)
     limiter = RateLimiter()
     model = provider or Ollama()
-    api = FastAPI(title='AI Knowledge Assistant', version='0.4.2')
+    api = FastAPI(title='AI Knowledge Assistant', version='0.5.0')
     bearer = HTTPBearer(auto_error=False)
 
     @api.middleware('http')

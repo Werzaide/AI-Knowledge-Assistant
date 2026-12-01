@@ -286,7 +286,7 @@ function Workspace({ session, onLogout, theme, onTheme }: {
         <button disabled={busy} onClick={() => void signOut(false)}>Sign out</button>
         <button disabled={busy} onClick={() => { if (confirm('Sign out all devices?')) void signOut(true); }}>Sign out all devices</button>
       </details>
-      <div className="sidebar-footer"><button disabled={busy} onClick={onTheme}>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</button><span>v0.4.2 · {database || 'local'}</span></div>
+      <div className="sidebar-footer"><button disabled={busy} onClick={onTheme}>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</button><span>v0.5 · {database || 'local'}</span></div>
     </aside>
     <main className="main">
       <header className="top"><div><strong>{current.title}</strong><small>{selected ? docs.find(doc => doc.id === selected)?.filename : 'All indexed documents'}</small></div>

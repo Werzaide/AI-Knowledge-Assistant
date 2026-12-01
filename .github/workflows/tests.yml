@@ -34,3 +34,4 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
       - run: python -m examples.evaluate
+      - run: python -m examples.benchmark --output data/ci-benchmark

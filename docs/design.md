@@ -20,7 +20,7 @@ These controls are limited: a valid citation does not prove a claim is supported
 
 - Benchmark PostgreSQL exact search and consider approximate vector indexes and connection pooling for larger corpora.
 - Introduce proper accounts, token rotation, upload quotas and rate limits before any public deployment.
-- Expand the evaluation with diverse documents, negative queries, adversarial instructions and human-rated claim support. Compare lexical, semantic and hybrid retrieval separately.
+- Expand the labeled evaluation with a larger held-out corpus, passage-level labels, multiple adversarial cases and independent human review. See [evaluation guide](evaluation.md).
 - Add OCR for scanned PDFs and background indexing for large documents.
 
 ## Document analysis and interface

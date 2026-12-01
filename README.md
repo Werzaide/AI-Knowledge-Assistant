@@ -49,6 +49,10 @@ The interface streams preliminary text and validates citation numbers at complet
 
 SQLite works without extra configuration. For PostgreSQL setup, native vector search and migration of existing local documents, see [database setup](docs/database.md). The API health endpoint reports the selected database.
 
+## AI evaluation
+
+Run `python -m examples.benchmark` for the labeled keyword baseline. Compare keyword, semantic and hybrid retrieval, then evaluate installed Ollama models using the same evidence. Reports include retrieval metrics, latency, citation checks, answer-match heuristics and a human-review CSV. See [evaluation guide](docs/evaluation.md) for commands, methodology and limitations.
+
 ## Development
 
 FastAPI serves the built frontend. To develop the React interface with hot reload, run Uvicorn on port 8000 in one terminal and the following in a second terminal:
@@ -85,7 +89,7 @@ python -m examples.evaluate
 npm --prefix frontend run build
 ```
 
-GitHub Actions runs the frontend build, API tests, PostgreSQL integration tests and small retrieval evaluation. Model tests simulate Ollama responses; real model quality and speed depend on the machine and model. The evaluation is a smoke test, not a general benchmark.
+GitHub Actions runs the frontend build, API tests, PostgreSQL integration tests and small retrieval evaluation. Model tests simulate Ollama responses; real model quality and speed depend on the machine and model. The original evaluation is a smoke test; the separate labeled benchmark supports retrieval and model comparisons without claiming general accuracy.
 
 ## Scope and privacy
 
