@@ -4,7 +4,13 @@ A local document assistant that combines keyword search, optional semantic retri
 
 The React interface supports multiple conversations, document selection, light and dark themes, model status and streamed responses. Documents are stored locally using SQLite or PostgreSQL with pgvector; no paid AI API is required.
 
-## Run locally
+## Quick start on Windows
+
+Install Python 3.11 or 3.12 and Node.js 22 LTS. Clone the repository and double-click **Start.cmd**. On the first run, choose the existing database (PostgreSQL or SQLite). For PostgreSQL, enter the original database password once; Windows encrypts and remembers it locally. Docker Desktop is required for PostgreSQL, and Ollama is optional.
+
+The launcher prepares dependencies, builds the frontend when needed, starts the selected local services and opens the application in your browser. Later launches reuse the same database. See [Windows launcher](docs/launcher.md) for reconfiguration and troubleshooting.
+
+## Manual setup
 
 Requires Python 3.11 or 3.12 and Node.js 22 LTS (with npm). In PowerShell, from the project directory:
 

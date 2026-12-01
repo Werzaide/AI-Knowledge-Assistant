@@ -4,6 +4,8 @@ SQLite remains the default. PostgreSQL is selected when DATABASE_URL is set, and
 
 ## Local PostgreSQL on Windows
 
+For an existing local database, [Start.cmd](launcher.md) can start the same Docker service and remember the original password securely. The following commands remain available for manual setup and initial migration.
+
 Install Docker Desktop and start its engine. Stop Uvicorn before migrating. From the repository root in PowerShell:
 
 ```powershell
