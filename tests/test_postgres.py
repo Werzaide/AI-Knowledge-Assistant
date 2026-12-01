@@ -105,3 +105,18 @@ def test_postgres_accounts(postgres):
     auth.revoke(session['token'], identity, all_sessions=True)
     assert auth.identify(session['token']) is None
     assert auth.identify(second['token']) is None
+
+
+
+def test_postgres_import_existing_account(postgres):
+    from app.auth import AuthStore
+    auth = AuthStore(postgres)
+    token = postgres.create_workspace()
+    source = postgres.identify(token)
+    doc = postgres.add(source, 'cv.txt', b'cv', [Chunk(None, 'Python developer')], [[1,0]], 'model')
+    session = auth.register('existing-user', 'test password 123!')
+    identity = auth.identify(session['token'])
+    assert auth.import_workspace(identity, token) == 1
+    assert postgres.identify(token) is None
+    assert postgres.list(identity.workspace)[0]['id'] == doc['id']
+    assert postgres.search(identity.workspace, 'unknown', [1,0], 'model')[0]['document_id'] == doc['id']

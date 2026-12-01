@@ -1,5 +1,4 @@
 """Account credentials and opaque, revocable sessions for both database backends."""
-import hashlib
 import re
 import secrets
 import time
@@ -13,6 +12,7 @@ from argon2.exceptions import VerificationError, InvalidHashError
 from .store import digest
 
 SESSION_SECONDS = 24 * 60 * 60
+REMEMBER_SECONDS = 30 * SESSION_SECONDS
 USERNAME = re.compile(r'[a-z0-9][a-z0-9_.-]{2,31}\Z')
 HASHER = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
 SCHEMA = (
@@ -59,10 +59,10 @@ class AuthStore:
         else:
             db.execute('BEGIN IMMEDIATE')
 
-    def issue(self, db, workspace, username):
+    def issue(self, db, workspace, username, remember=False):
         now = int(time.time())
         token = secrets.token_urlsafe(32)
-        expiry = now + SESSION_SECONDS
+        expiry = now + (REMEMBER_SECONDS if remember else SESSION_SECONDS)
         self.execute(db, 'DELETE FROM sessions WHERE expires_at<=?', (now,))
         # Cap active sessions per account (oldest sessions are revoked first).
         self.execute(db, '''
@@ -80,7 +80,7 @@ class AuthStore:
                      (digest(token.encode()), workspace, expiry))
         return {'token': token, 'username': username, 'expires_at': expiry, 'workspace': workspace}
 
-    def register(self, username, password, legacy_token=None):
+    def register(self, username, password, legacy_token=None, remember=False):
         username = username.strip().lower()
         if not USERNAME.fullmatch(username):
             raise AuthError('Use a username of 3–32 letters, digits, dots, underscores or hyphens.')
@@ -112,9 +112,9 @@ class AuthStore:
             ''', (workspace, username, password_hash))
             if result.rowcount != 1:
                 raise AuthError('Unable to register with this username or workspace.')
-            return self.issue(db, workspace, username)
+            return self.issue(db, workspace, username, remember)
 
-    def login(self, username, password):
+    def login(self, username, password, remember=False):
         username = username.strip().lower()
         with self.store.connect() as db:
             row = self.execute(db, 'SELECT * FROM accounts WHERE username=?', (username,)).fetchone()
@@ -126,7 +126,40 @@ class AuthStore:
             raise AuthError('Invalid username or password.')
         with self.store.connect() as db:
             self.lock_workspace(db, row['workspace'])
-            return self.issue(db, row['workspace'], username)
+            return self.issue(db, row['workspace'], username, remember)
+
+    def import_workspace(self, identity, legacy_token):
+        """Move documents into an existing account, proving ownership by the old secret."""
+        old_hash = digest(legacy_token.encode())
+        with self.store.connect() as db:
+            if not self.postgres:
+                db.execute('BEGIN IMMEDIATE')
+            old = self.execute(db, 'SELECT id FROM workspaces WHERE token_hash=?', (old_hash,)).fetchone()
+            if not old or old['id'] == identity.workspace:
+                raise AuthError('Invalid or already imported workspace token.')
+            source = old['id']
+            if self.postgres:
+                for workspace in sorted((source, identity.workspace)):
+                    self.lock_workspace(db, workspace)
+            old = self.execute(db, 'SELECT id FROM workspaces WHERE id=? AND token_hash=?',
+                               (source, old_hash)).fetchone()
+            claimed = self.execute(db, 'SELECT workspace FROM accounts WHERE workspace=?', (source,)).fetchone()
+            if not old or claimed:
+                raise AuthError('Invalid or already imported workspace token.')
+            total = self.execute(db, 'SELECT count(*) AS n FROM documents WHERE workspace IN (?,?)',
+                                 (source, identity.workspace)).fetchone()['n']
+            if total > 50:
+                raise AuthError('Import would exceed the 50-document workspace limit.')
+            duplicate = self.execute(db, '''
+                SELECT 1 FROM documents a JOIN documents b ON a.digest=b.digest
+                WHERE a.workspace=? AND b.workspace=? LIMIT 1
+            ''', (source, identity.workspace)).fetchone()
+            if duplicate:
+                raise AuthError('Duplicate documents exist in both workspaces. Resolve duplicates before importing.')
+            moved = self.execute(db, 'UPDATE documents SET workspace=? WHERE workspace=?',
+                                 (identity.workspace, source)).rowcount
+            self.execute(db, 'DELETE FROM workspaces WHERE id=?', (source,))
+            return moved
 
     def identify(self, token):
         if not token or len(token) > 128:

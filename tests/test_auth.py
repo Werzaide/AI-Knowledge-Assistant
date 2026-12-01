@@ -89,3 +89,57 @@ def test_validation_does_not_echo_password(tmp_path):
     assert response.status_code == 422
     assert secret not in response.text
     assert response.headers['x-content-type-options'] == 'nosniff'
+
+
+
+def test_remember_cookie_and_csrf(tmp_path):
+    client, store = client_for(tmp_path)
+    browser = {'X-Knowledge-Client': 'browser', 'Origin': 'http://testserver'}
+    response = client.post('/api/auth/register', headers=browser, json={
+        'username': 'cookie-user', 'password': 'long password 123!',
+        'browser_session': True, 'remember_me': True,
+    })
+    assert response.status_code == 201
+    assert 'token' not in response.json()
+    cookie = response.headers['set-cookie'].lower()
+    assert 'httponly' in cookie and 'samesite=strict' in cookie and 'max-age=2592000' in cookie
+    assert client.get('/api/auth/me').json()['username'] == 'cookie-user'
+    assert client.get('/api/documents', headers={'X-Workspace':'wrong'}).status_code == 401
+    assert client.post('/api/auth/logout', json={}).status_code == 403
+    assert client.post('/api/auth/logout', headers={**browser,'Origin':'https://evil.example'}, json={}).status_code == 403
+    assert client.post('/api/auth/logout', headers=browser, json={}).status_code == 204
+    assert client.get('/api/auth/me').status_code == 401
+
+
+def test_import_existing_account(tmp_path):
+    client, store = client_for(tmp_path)
+    old = store.create_workspace()
+    source = store.identify(old)
+    doc = store.add(source, 'old.txt', b'old', [Chunk(None, 'old evidence')], [[1,0]], 'model')
+    session = register(client).json()
+    owner = session['workspace']
+    assert client.post('/api/auth/import-workspace', json={'legacy_token':old}).status_code == 401
+    assert client.post('/api/auth/import-workspace', headers=headers(session), json={'legacy_token':source}).status_code == 400
+    result = client.post('/api/auth/import-workspace', headers=headers(session), json={'legacy_token':old})
+    assert result.status_code == 200 and result.json()['documents'] == 1
+    assert store.identify(old) is None
+    assert store.list(owner)[0]['id'] == doc['id']
+    assert store.search(owner, 'unknown', [1,0], 'model')[0]['document_id'] == doc['id']
+    assert client.post('/api/auth/import-workspace', headers=headers(session), json={'legacy_token':old}).status_code == 400
+    second = register(client, name='another-user').json()
+    assert client.get('/api/documents', headers=headers(second)).json() == []
+    login = client.post('/api/auth/login', json={'username':'test-user','password':'long password 123!'}).json()
+    assert client.get('/api/documents', headers=headers(login)).json()[0]['id'] == doc['id']
+
+
+def test_import_conflict_preserves_both_workspaces(tmp_path):
+    client, store = client_for(tmp_path)
+    old = store.create_workspace()
+    source = store.identify(old)
+    session = register(client).json()
+    for owner in (source, session['workspace']):
+        store.add(owner, 'same.txt', b'same', [Chunk(None, 'same content')])
+    result = client.post('/api/auth/import-workspace', headers=headers(session), json={'legacy_token':old})
+    assert result.status_code == 400
+    assert store.identify(old) == source
+    assert len(store.list(source)) == len(store.list(session['workspace'])) == 1

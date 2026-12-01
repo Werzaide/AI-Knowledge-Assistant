@@ -32,8 +32,9 @@ export type StreamEvent =
 
 export async function api<T>(path: string, token = '', options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
-  if (token) headers.set('Authorization', 'Bearer ' + token);
-  const response = await fetch('/api' + path, { ...options, headers, cache: 'no-store' });
+  headers.set('X-Knowledge-Client', 'browser');
+  if (token) headers.set('X-Workspace', token);
+  const response = await fetch('/api' + path, { ...options, headers, credentials: 'same-origin', cache: 'no-store' });
   if (!response.ok) {
     if (response.status === 401 && token) window.dispatchEvent(new Event('knowledge-session-expired'));
     const body = await response.json().catch(() => ({}));
@@ -45,7 +46,8 @@ export async function api<T>(path: string, token = '', options: RequestInit = {}
 export async function askStream(token: string, question: Question, onEvent: (event: StreamEvent) => void): Promise<Answer> {
   const response = await fetch('/api/ask/stream', {
     method: 'POST',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    headers: { 'X-Knowledge-Client': 'browser', 'X-Workspace': token, 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
     body: JSON.stringify(question),
     cache: 'no-store',
   });

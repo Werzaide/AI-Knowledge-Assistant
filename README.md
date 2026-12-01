@@ -22,7 +22,7 @@ If you have already cloned the project and created the virtual environment, run 
 
 On Linux/macOS, use `python3 -m venv .venv`, `source .venv/bin/activate`, `python -m pip install -r requirements.txt`, and `npm` instead of `npm.cmd`. Start Uvicorn with `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`.
 
-Open <http://127.0.0.1:8000>. Build the React frontend before starting the server. Create an account on first launch; an existing workspace token is automatically offered for import in the same browser.
+Open <http://127.0.0.1:8000>. Build the React frontend before starting the server. Create an account on first launch; an existing workspace token is automatically offered for import in the same browser. Existing accounts can import an unclaimed workspace from their Account menu. Remember me keeps the browser session active for up to 30 days.
 
 ### Enable local AI
 

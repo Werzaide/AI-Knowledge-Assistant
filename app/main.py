@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, Request
-from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.responses import StreamingResponse, JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
@@ -15,9 +15,10 @@ from .assistant import answer_events, model_status, prepare
 from .documents import MAX_BYTES, chunk_pages, extract
 from .ollama import ModelError, Ollama
 from .database import open_store
-from .auth import AuthStore, AuthError, RateLimiter
+from .auth import AuthStore, AuthError, RateLimiter, REMEMBER_SECONDS
 
 ROOT = Path(__file__).resolve().parents[1]
+SESSION_COOKIE = 'knowledge_session'
 
 
 class Question(BaseModel):
@@ -31,10 +32,16 @@ class Question(BaseModel):
 class Credentials(BaseModel):
     username: str = Field(min_length=3, max_length=32)
     password: str = Field(min_length=1, max_length=128)
+    browser_session: bool = False
+    remember_me: bool = False
 
 
 class Registration(Credentials):
     legacy_token: str | None = Field(default=None, max_length=128)
+
+
+class WorkspaceImport(BaseModel):
+    legacy_token: str = Field(min_length=1, max_length=128)
 
 
 class Logout(BaseModel):
@@ -49,7 +56,7 @@ def create_app(db_path=None, provider=None, storage=None, *, allow_legacy=False)
     auth = AuthStore(store)
     limiter = RateLimiter()
     model = provider or Ollama()
-    api = FastAPI(title='AI Knowledge Assistant', version='0.4.0')
+    api = FastAPI(title='AI Knowledge Assistant', version='0.4.1')
     bearer = HTTPBearer(auto_error=False)
 
     @api.middleware('http')
@@ -76,51 +83,93 @@ def create_app(db_path=None, provider=None, storage=None, *, allow_legacy=False)
     def auth_limit(request):
         check_limit(('auth', request.client.host if request.client else 'unknown'), 10)
 
-    def identity(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
-        user = auth.identify(credentials.credentials) if credentials else None
-        if not user:
-            raise HTTPException(401, 'Sign in again. Your session is missing or expired.')
+    def browser_guard(request):
+        origin = request.headers.get('origin')
+        expected = f'{request.url.scheme}://{request.url.netloc}'
+        if (request.headers.get('x-knowledge-client') != 'browser'
+                or request.headers.get('sec-fetch-site') == 'cross-site'
+                or (origin is not None and origin != expected)):
+            raise HTTPException(403, 'Cross-origin browser request rejected.')
+
+    def session_token(request, credentials):
+        if credentials:
+            return credentials.credentials
+        token = request.cookies.get(SESSION_COOKIE, '')
+        if token and request.method not in {'GET', 'HEAD', 'OPTIONS'}:
+            browser_guard(request)
+        return token
+
+    def authenticated(request, credentials):
+        user = auth.identify(session_token(request, credentials))
+        expected = request.headers.get('x-workspace')
+        if not user or (expected and expected != user.workspace):
+            raise HTTPException(401, 'Sign in again. Your session is missing, changed or expired.')
         return user
 
-    def workspace(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
-        token = credentials.credentials if credentials else ''
-        user = auth.identify(token)
-        if user:
-            return user.workspace
-        owner = store.identify(token) if allow_legacy and token and len(token) <= 128 else None
-        if not owner:
-            raise HTTPException(401, 'Sign in again. Your session is missing or expired.')
-        return owner
+    def identity(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        return authenticated(request, credentials)
+
+    def workspace(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        if allow_legacy and credentials and len(credentials.credentials) <= 128:
+            owner = store.identify(credentials.credentials)
+            if owner:
+                return owner
+        return authenticated(request, credentials).workspace
+
+    def browser_result(result, body, request, response):
+        if not body.browser_session:
+            return result
+        response.set_cookie(SESSION_COOKIE, result['token'], httponly=True,
+                            secure=request.url.scheme == 'https', samesite='strict',
+                            path='/api', max_age=REMEMBER_SECONDS if body.remember_me else None)
+        return {key: value for key, value in result.items() if key != 'token'}
 
     @api.post('/api/auth/register', status_code=201)
-    def register(body: Registration, request: Request):
+    def register(body: Registration, request: Request, response: Response):
+        if body.browser_session:
+            browser_guard(request)
         auth_limit(request)
         try:
-            result = auth.register(body.username, body.password, body.legacy_token)
+            result = auth.register(body.username, body.password, body.legacy_token, body.remember_me and body.browser_session)
         except AuthError as exc:
             logger.info('registration rejected')
             raise HTTPException(400, str(exc)) from exc
         logger.info('account registered')
-        return result
+        return browser_result(result, body, request, response)
 
     @api.post('/api/auth/login')
-    def login(body: Credentials, request: Request):
+    def login(body: Credentials, request: Request, response: Response):
+        if body.browser_session:
+            browser_guard(request)
         auth_limit(request)
         try:
-            result = auth.login(body.username, body.password)
+            result = auth.login(body.username, body.password, body.remember_me and body.browser_session)
         except AuthError as exc:
             logger.info('login rejected')
             raise HTTPException(401, str(exc)) from exc
         logger.info('login succeeded')
-        return result
+        return browser_result(result, body, request, response)
 
     @api.get('/api/auth/me')
     def me(user=Depends(identity)):
         return {'username': user.username, 'workspace': user.workspace, 'expires_at': user.expires_at}
 
+    @api.post('/api/auth/import-workspace')
+    def import_workspace(body: WorkspaceImport, user=Depends(identity)):
+        check_limit(('import', user.workspace), 5)
+        try:
+            moved = auth.import_workspace(user, body.legacy_token)
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        logger.info('legacy workspace imported')
+        return {'documents': moved}
+
     @api.post('/api/auth/logout', status_code=204)
-    def logout(body: Logout, user=Depends(identity), credentials=Depends(bearer)):
-        auth.revoke(credentials.credentials, user, body.all_sessions)
+    def logout(body: Logout, request: Request, response: Response, user=Depends(identity), credentials=Depends(bearer)):
+        auth.revoke(session_token(request, credentials), user, body.all_sessions)
+        if not credentials:
+            response.delete_cookie(SESSION_COOKIE, path='/api', httponly=True, samesite='strict',
+                                   secure=request.url.scheme == 'https')
         logger.info('session revoked')
 
     @api.get('/api/health')
