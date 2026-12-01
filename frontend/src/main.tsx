@@ -8,13 +8,15 @@ import './style.css';
 type Turn = { question: string; result: Answer };
 type Chat = { id: string; title: string; turns: Turn[] };
 const TOKEN_KEY = 'knowledge-workspace';
+const SESSION_KEY = 'knowledge-session';
+type Session = { token: string; username: string; workspace: string; expires_at: number };
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong.';
 const freshChat = (): Chat => ({ id: crypto.randomUUID(), title: 'New conversation', turns: [] });
 const historyKey = (token: string) => 'knowledge-chats:' + token;
 
 function readChats(token: string): Chat[] {
   try {
-    const chats = JSON.parse(localStorage.getItem(historyKey(token)) || '[]') as Chat[];
+    const chats = JSON.parse(sessionStorage.getItem(historyKey(token)) || '[]') as Chat[];
     if (Array.isArray(chats) && chats.length) return chats;
   } catch { /* Start a new conversation if saved data is unreadable. */ }
   return [freshChat()];
@@ -39,9 +41,10 @@ function Result({ answer }: { answer: Answer }) {
   </div>;
 }
 
-function Workspace({ token, onToken, theme, onTheme }: {
-  token: string; onToken: (token: string) => void; theme: string; onTheme: () => void;
+function Workspace({ session, onLogout, theme, onTheme }: {
+  session: Session; onLogout: () => void; theme: string; onTheme: () => void;
 }) {
+  const token = session.token;
   const [chats, setChats] = useState(() => readChats(token));
   const [active, setActive] = useState(chats[0].id);
   const [docs, setDocs] = useState<DocumentInfo[]>([]);
@@ -57,14 +60,13 @@ function Workspace({ token, onToken, theme, onTheme }: {
   const [draft, setDraft] = useState('');
   const [pendingQuestion, setPendingQuestion] = useState('');
   const [draftSources, setDraftSources] = useState<Source[]>([]);
-  const [otherToken, setOtherToken] = useState('');
   const [showSetup, setShowSetup] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const current = chats.find(chat => chat.id === active) || chats[0];
 
   useEffect(() => {
-    try { localStorage.setItem(historyKey(token), JSON.stringify(chats)); }
+    try { sessionStorage.setItem(historyKey(token), JSON.stringify(chats)); }
     catch { setStatus('Browser storage is full; chat history may not be saved.'); }
   }, [chats, token]);
   useEffect(() => {
@@ -104,7 +106,7 @@ function Workspace({ token, onToken, theme, onTheme }: {
   }
 
   function clearChats() {
-    if (!confirm('Delete all saved conversations for this workspace from this browser?')) return;
+    if (!confirm('Delete all conversations in this tab?')) return;
     const chat = freshChat(); setChats([chat]); setActive(chat.id);
   }
 
@@ -148,12 +150,10 @@ function Workspace({ token, onToken, theme, onTheme }: {
     });
   }
 
-  async function connect(event: FormEvent) {
-    event.preventDefault();
+  async function signOut(all_sessions: boolean) {
     await run(async () => {
-      const value = otherToken.trim();
-      await api('/documents', value);
-      onToken(value);
+      await api('/auth/logout', token, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({all_sessions})});
+      onLogout();
     });
   }
 
@@ -173,16 +173,16 @@ function Workspace({ token, onToken, theme, onTheme }: {
           <button className="document-select" disabled={busy} onClick={() => setSelected(selected === doc.id ? '' : doc.id)}>{doc.filename}<small>{doc.chunks} passages · {doc.embedded_chunks} embedded</small></button>
           <div className="doc-actions">
             <button disabled={busy || !health?.embedding_ready} title="Generate embeddings for existing text" onClick={() => run(async () => { setStatus('Generating embeddings…'); await api('/documents/' + doc.id + '/reindex', token, {method: 'POST'}); await refreshDocs(); setStatus('Embeddings updated.'); })}>Reindex</button>
-            <button disabled={busy} className="danger" onClick={() => { if (!confirm('Remove this document and clear this workspace’s saved conversations in this browser?')) return; void run(async () => { await api('/documents/' + doc.id, token, {method: 'DELETE'}); const chat = freshChat(); setChats([chat]); setActive(chat.id); await refreshDocs(); }); }}>Remove</button>
+            <button disabled={busy} className="danger" onClick={() => { if (!confirm('Remove this document and clear conversations in this tab?')) return; void run(async () => { await api('/documents/' + doc.id, token, {method: 'DELETE'}); const chat = freshChat(); setChats([chat]); setActive(chat.id); await refreshDocs(); }); }}>Remove</button>
           </div>
         </div>)}
       </div>
-      <details className="workspace"><summary>Workspace access</summary><p className="muted small">Keep your token private. Chat history stays in this browser.</p>
-        <button disabled={busy} onClick={() => run(async () => { await navigator.clipboard.writeText(token); setStatus('Workspace token copied.'); })}>Copy token</button>
-        <form onSubmit={connect}><input aria-label="Workspace token" type="password" placeholder="Existing token" value={otherToken} onChange={event => setOtherToken(event.target.value)} required disabled={busy}/><button disabled={busy}>Connect</button></form>
-        <button disabled={busy} onClick={() => { if (confirm('Save your current token before creating another workspace.')) void run(async () => onToken((await api<{token: string}>('/workspaces', '', {method: 'POST'})).token)); }}>New workspace</button>
+      <details className="workspace"><summary>Account · {session.username}</summary>
+        <p className="muted small">Conversations are stored in this tab and cleared on sign-out.</p>
+        <button disabled={busy} onClick={() => void signOut(false)}>Sign out</button>
+        <button disabled={busy} onClick={() => { if (confirm('Sign out all devices?')) void signOut(true); }}>Sign out all devices</button>
       </details>
-      <div className="sidebar-footer"><button disabled={busy} onClick={onTheme}>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</button><span>v0.3 · {database || 'local'}</span></div>
+      <div className="sidebar-footer"><button disabled={busy} onClick={onTheme}>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</button><span>v0.4 · {database || 'local'}</span></div>
     </aside>
     <main className="main">
       <header className="top"><div><strong>{current.title}</strong><small>{selected ? docs.find(doc => doc.id === selected)?.filename : 'All indexed documents'}</small></div>
@@ -215,22 +215,92 @@ function Workspace({ token, onToken, theme, onTheme }: {
   </div>;
 }
 
+function readSession(): Session | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null') as Session | null;
+    return value && value.expires_at * 1000 > Date.now() ? value : null;
+  } catch { return null; }
+}
+
 function App() {
-  const [token, setToken] = useState(localStorage.getItem(TOKEN_KEY) || '');
+  const [session, setSession] = useState<Session | null>(null);
   const [theme, setTheme] = useState(localStorage.getItem('knowledge-theme') || 'light');
+  const [legacy, setLegacy] = useState(localStorage.getItem(TOKEN_KEY) || '');
+  const [registering, setRegistering] = useState(!!legacy);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [starting, setStarting] = useState(!token);
-  function saveToken(value: string) { localStorage.setItem(TOKEN_KEY, value); setToken(value); }
-  async function start() {
-    setStarting(true); setError('');
-    try { saveToken((await api<{token: string}>('/workspaces', '', {method: 'POST'})).token); }
-    catch (error) { setError(errorText(error)); }
-    finally { setStarting(false); }
+  const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(true);
+
+  function clearSession() {
+    const previous = readSession();
+    if (previous) sessionStorage.removeItem(historyKey(previous.token));
+    // Remove expired sessions and their tab-local conversation data as well.
+    Object.keys(sessionStorage).filter(key => key.startsWith('knowledge-chats:')).forEach(key => sessionStorage.removeItem(key));
+    sessionStorage.removeItem(SESSION_KEY);
+    setSession(null);
+    setPassword('');
   }
-  useEffect(() => { if (!token) void start(); }, []);
+
+  useEffect(() => {
+    const previous = readSession();
+    if (!previous) { clearSession(); setChecking(false); return; }
+    void api<Omit<Session, 'token'>>('/auth/me', previous.token)
+      .then(info => setSession({...info, token: previous.token}))
+      .catch(() => clearSession())
+      .finally(() => setChecking(false));
+  }, []);
+  useEffect(() => {
+    if (!session) return;
+    const timeout = window.setTimeout(clearSession, Math.max(0, session.expires_at * 1000 - Date.now()));
+    const expired = () => { clearSession(); setError('Your session expired or was revoked. Sign in again.'); };
+    window.addEventListener('knowledge-session-expired', expired);
+    return () => { window.clearTimeout(timeout); window.removeEventListener('knowledge-session-expired', expired); };
+  }, [session]);
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('knowledge-theme', theme); }, [theme]);
-  if (!token) return <div className="startup"><h1>Knowledge Assistant</h1><p>{error || 'Connecting to the local server…'}</p><button disabled={starting} onClick={start}>Retry</button></div>;
-  return <Workspace key={token} token={token} onToken={saveToken} theme={theme} onTheme={() => setTheme(value => value === 'dark' ? 'light' : 'dark')}/>;
+
+  async function authenticate(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setError('');
+    try {
+      const claiming = registering && legacy.trim();
+      const next = await api<Session>(registering ? '/auth/register' : '/auth/login', '', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({username, password, ...(claiming ? {legacy_token: legacy.trim()} : {})}),
+      });
+      if (claiming) {
+        const old = localStorage.getItem(historyKey(legacy.trim()));
+        if (old) { try { sessionStorage.setItem(historyKey(next.token), old); } catch { /* old history remains available locally */ } }
+        if (localStorage.getItem(TOKEN_KEY) === legacy.trim()) localStorage.removeItem(TOKEN_KEY);
+        if (!old || sessionStorage.getItem(historyKey(next.token)) === old) localStorage.removeItem(historyKey(legacy.trim()));
+        setLegacy('');
+      }
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
+      setSession(next); setPassword('');
+    } catch (error) { setError(errorText(error)); }
+    finally { setBusy(false); }
+  }
+
+  if (checking) return <div className="startup"><h1>Knowledge Assistant</h1><p>Checking session…</p></div>;
+  if (!session) return <div className="startup"><div className="auth-card">
+    <div className="brand"><div className="logo">K</div><div><strong>Knowledge Assistant</strong><small>Local document intelligence</small></div></div>
+    <h1>{registering ? 'Create your account' : 'Sign in'}</h1>
+    <p className="muted">{registering ? 'Create a private document workspace.' : 'Access your documents securely.'}</p>
+    <form className="auth-form" onSubmit={authenticate}>
+      <label>Username<input value={username} onChange={event => setUsername(event.target.value)} autoComplete="username" minLength={3} maxLength={32} required disabled={busy}/></label>
+      <label>Password<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete={registering ? 'new-password' : 'current-password'} minLength={registering ? 12 : 1} maxLength={128} required disabled={busy}/></label>
+      {registering && <><p className="small muted">Use at least 12 characters. Usernames are case-insensitive.</p>
+      <details open={!!legacy}><summary>Import an existing workspace (optional)</summary>
+        <label>Previous workspace token<input type="password" value={legacy} onChange={event => setLegacy(event.target.value)} maxLength={128} autoComplete="off" disabled={busy}/></label>
+        <p className="small muted">Your previous token is detected automatically in this browser. Import keeps your documents and invalidates the old token.</p>
+      </details></>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="primary full" disabled={busy} type="submit">{busy ? 'Working…' : registering ? 'Create account' : 'Sign in'}</button>
+    </form>
+    <button className="text-button" disabled={busy} onClick={() => { setRegistering(value => !value); setError(''); setPassword(''); }}>{registering ? 'Already have an account? Sign in' : 'Create an account'}</button>
+  </div></div>;
+  return <Workspace key={session.token} session={session} onLogout={clearSession} theme={theme} onTheme={() => setTheme(value => value === 'dark' ? 'light' : 'dark')}/>;
 }
 
 createRoot(document.getElementById('root')!).render(<App/>);

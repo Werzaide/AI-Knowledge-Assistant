@@ -77,7 +77,7 @@ def test_postgres_api(postgres):
     class Disabled:
         enabled = False
 
-    client = TestClient(create_app(provider=Disabled(), storage=postgres))
+    client = TestClient(create_app(provider=Disabled(), storage=postgres, allow_legacy=True))
     assert client.get('/api/health').json()['database'] == 'postgresql'
     token = client.post('/api/workspaces').json()['token']
     headers = {'Authorization': 'Bearer ' + token}
@@ -87,3 +87,21 @@ def test_postgres_api(postgres):
     assert result.status_code == 200
     assert result.json()['sources'][0]['filename'] == 'cv.txt'
     assert client.delete('/api/documents/' + upload.json()['id'], headers=headers).status_code == 204
+
+
+def test_postgres_accounts(postgres):
+    from app.auth import AuthStore
+    from app.documents import Chunk
+    auth = AuthStore(postgres)
+    legacy = postgres.create_workspace()
+    owner = postgres.identify(legacy)
+    doc = postgres.add(owner, 'private.txt', b'private', [Chunk(None, 'private text')])
+    session = auth.register('postgres-user', 'test password 123!', legacy)
+    assert postgres.identify(legacy) is None
+    identity = auth.identify(session['token'])
+    assert identity.workspace == owner
+    assert postgres.list(owner)[0]['id'] == doc['id']
+    second = auth.login('postgres-user', 'test password 123!')
+    auth.revoke(session['token'], identity, all_sessions=True)
+    assert auth.identify(session['token']) is None
+    assert auth.identify(second['token']) is None

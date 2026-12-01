@@ -35,6 +35,7 @@ export async function api<T>(path: string, token = '', options: RequestInit = {}
   if (token) headers.set('Authorization', 'Bearer ' + token);
   const response = await fetch('/api' + path, { ...options, headers, cache: 'no-store' });
   if (!response.ok) {
+    if (response.status === 401 && token) window.dispatchEvent(new Event('knowledge-session-expired'));
     const body = await response.json().catch(() => ({}));
     throw new Error(typeof body.detail === 'string' ? body.detail : 'Request failed (' + response.status + ').');
   }
@@ -49,6 +50,7 @@ export async function askStream(token: string, question: Question, onEvent: (eve
     cache: 'no-store',
   });
   if (!response.ok || !response.body) {
+    if (response.status === 401) window.dispatchEvent(new Event('knowledge-session-expired'));
     const body = await response.json().catch(() => ({}));
     throw new Error(typeof body.detail === 'string' ? body.detail : 'Could not start the response.');
   }

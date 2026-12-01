@@ -5,6 +5,7 @@ import os
 import sqlite3
 from pathlib import Path
 
+from .auth import AuthStore
 from .postgres import PostgresStore, vector_literal
 
 
@@ -13,6 +14,7 @@ def migrate(source, target):
     if not path.is_file():
         raise FileNotFoundError('SQLite source does not exist.')
     counts = {}
+    AuthStore(target)
     # Read a consistent snapshot; the source database is never modified.
     with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as src:
         src.row_factory = sqlite3.Row
@@ -40,6 +42,14 @@ def migrate(source, target):
                         cursor.executemany(statement, values)
                         count += len(values)
                 counts[table] = count
+            if src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'").fetchone():
+                accounts = src.execute('SELECT workspace,username,password_hash FROM accounts')
+                count = 0
+                with dst.cursor() as cursor:
+                    while batch := accounts.fetchmany(200):
+                        cursor.executemany('INSERT INTO accounts(workspace,username,password_hash) VALUES (%s,%s,%s)', [tuple(row) for row in batch])
+                        count += len(batch)
+                counts['accounts'] = count
             dst.execute("SELECT setval(pg_get_serial_sequence('chunks','id'), COALESCE(max(id),1), count(*)>0) FROM chunks")
     return counts
 

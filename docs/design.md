@@ -36,3 +36,7 @@ Streamed deltas are marked as provisional until a final citation-number check. U
 ## PostgreSQL backend
 
 PostgreSQL is an optional backend selected by DATABASE_URL. It uses GIN-indexed full-text search and pgvector cosine distance with model and dimension filtering. SQLite remains the default. Existing data can be migrated into an empty PostgreSQL database while preserving workspace tokens and document IDs. See [database setup](database.md).
+
+## Account security (v0.4)
+
+The preceding workspace-token design describes earlier versions. Account authentication now replaces legacy bearer access by default. See [security notes](security.md) for the current model, account claiming and remaining security limitations.

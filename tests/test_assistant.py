@@ -37,7 +37,7 @@ class DisabledModel:
 
 
 def client_for(tmp_path, model=None):
-    return TestClient(create_app(tmp_path / 'test.db', model or DisabledModel()))
+    return TestClient(create_app(tmp_path / 'test.db', model or DisabledModel(), allow_legacy=True))
 
 
 def workspace(client):

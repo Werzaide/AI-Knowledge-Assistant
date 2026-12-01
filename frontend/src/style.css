@@ -94,3 +94,12 @@ textarea { resize: vertical; flex: 1; min-width: 0; min-height: 54px; }
   .top { padding: 12px; }
   .composer { position: sticky; bottom: 0; }
 }
+
+.auth-card { width: min(440px, 100%); text-align: left; padding: 28px; border: 1px solid var(--border); border-radius: 16px; }
+.auth-card .brand { margin-bottom: 24px; }
+.auth-card h1 { font-size: 1.65rem; }
+.auth-form { display: grid; gap: 12px; margin: 20px 0; }
+.auth-form label { display: grid; gap: 6px; }
+.auth-form input { width: 100%; padding: 10px 12px; }
+.auth-form details { padding: 10px 0; }
+.auth-form details label { margin-top: 12px; }

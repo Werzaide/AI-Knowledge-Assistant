@@ -1,26 +1,4 @@
 <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Knowledge Assistant</title>
-  <link rel="stylesheet" href="/styles.css">
-  <script type="module" src="/app.js"></script>
-</head>
-<body>
-  <header><div class="brand"><span class="mark">K</span><div><h1>Knowledge Assistant</h1><p>Search your documents. Check the evidence.</p></div></div><span id="connection" class="status">Connecting…</span></header>
-  <main>
-    <aside>
-      <h2>Documents</h2><p class="muted">PDF, DOCX, TXT or Markdown · up to 10 MiB</p>
-      <form id="upload-form"><label for="file" class="file-label">Choose a document</label><input id="file" type="file" accept=".pdf,.docx,.txt,.md" required><button type="submit">Index document</button></form>
-      <p id="upload-status" role="status" class="muted"></p><ul id="documents" aria-label="Indexed documents"></ul>
-      <details><summary>Workspace access</summary><p class="muted">Your token provides access to this local workspace. Keep it private.</p><button id="copy-token" type="button" class="secondary">Copy access token</button><form id="connect-form"><label for="token">Existing token</label><input id="token" type="password" autocomplete="off" placeholder="Paste token"><button class="secondary">Connect</button></form><button id="new-workspace" class="secondary" type="button">New workspace</button><p id="workspace-status" role="status" class="muted"></p></details>
-    </aside>
-    <section class="conversation"><div class="intro"><span class="eyebrow">DOCUMENT Q&A</span><h2>Ask a question</h2><p>Upload a document, then ask about its contents. Every answer includes the retrieved passages so you can verify it.</p></div>
-      <form id="ask-form"><label for="question" class="sr-only">Question</label><textarea id="question" rows="3" maxlength="1000" required placeholder="What is the annual leave policy?"></textarea><div class="actions"><label class="check"><input type="checkbox" id="generate" checked> Generate with local AI</label><button type="submit">Ask question</button></div></form>
-      <p id="ask-status" role="status" class="muted"></p>
-      <article id="result" hidden><div class="result-heading"><h2>Answer</h2><span id="mode" class="status"></span></div><div id="answer" class="answer"></div><h3>Source passages</h3><div id="sources"></div><p id="metrics" class="muted"></p></article>
-    </section>
-  </main><footer>Local prototype · Sources are evidence, not proof that generated claims are correct.</footer>
-</body>
-</html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Knowledge Assistant</title><link rel="stylesheet" href="/styles.css"></head>
+<body><main><h1>Knowledge Assistant</h1><p>The authenticated React frontend must be built before use.</p><pre>npm --prefix frontend install
+npm --prefix frontend run build</pre><p>Restart the server after building the frontend.</p></main><script src="/build-required.js" defer></script></body></html>

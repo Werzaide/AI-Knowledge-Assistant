@@ -18,11 +18,11 @@ npm.cmd --prefix frontend run build
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-If you have already cloned the project and created the virtual environment, run `git pull`, the two npm commands, and restart Uvicorn. Your local SQLite database and workspace token are preserved.
+If you have already cloned the project and created the virtual environment, run `git pull`, reinstall Python dependencies, rebuild the frontend and restart Uvicorn. Existing workspaces can be claimed when registering an account.
 
 On Linux/macOS, use `python3 -m venv .venv`, `source .venv/bin/activate`, `python -m pip install -r requirements.txt`, and `npm` instead of `npm.cmd`. Start Uvicorn with `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`.
 
-Open <http://127.0.0.1:8000>. Without a React build, FastAPI serves the original basic interface as a fallback. Build the frontend before starting the server to use the new interface.
+Open <http://127.0.0.1:8000>. Build the React frontend before starting the server. Create an account on first launch; an existing workspace token is automatically offered for import in the same browser.
 
 ### Enable local AI
 
@@ -62,7 +62,7 @@ Open the URL printed by Vite. Its local development proxy forwards `/api` to Fas
 ```text
 app/             FastAPI, retrieval, document parsing, SQLite and Ollama
 frontend/src/    React and TypeScript
-static/          Original no-build UI fallback
+static/          Frontend build instructions
 examples/        Fictional documents and retrieval evaluation
 tests/           API and pipeline tests
 docs/            Design and security notes
@@ -89,6 +89,6 @@ GitHub Actions runs the frontend build, API tests, PostgreSQL integration tests 
 
 ## Scope and privacy
 
-This is a local development prototype, not a production service. Workspace tokens isolate document queries, but there are no user accounts or rate limits. Conversation history (including source excerpts) is stored in this browser, not synchronized across devices. Clearing history removes its saved copy from the browser; removing a document also clears this workspace's history in the current browser. Old copies may remain in other browser profiles or backups.
+This is a local development prototype, not a production service. Accounts use Argon2id password hashing and expiring, revocable bearer sessions. Document access is scoped to the account; process-local rate limits reduce abuse. Conversation history (including source excerpts) stays in the current browser tab and is cleared on sign-out. See [security notes](docs/security.md) for the threat model and upgrade instructions.
 
 The model has no executable tools, but prompt injection can still affect output. There is no OCR for scanned PDFs, and there is no guarantee of accurate generated answers. See [design notes](docs/design.md) for limitations.

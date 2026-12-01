@@ -1,10 +1,11 @@
 import json
-import os
+import logging
 import time
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, Request
+from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -14,6 +15,7 @@ from .assistant import answer_events, model_status, prepare
 from .documents import MAX_BYTES, chunk_pages, extract
 from .ollama import ModelError, Ollama
 from .database import open_store
+from .auth import AuthStore, AuthError, RateLimiter
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,26 +28,110 @@ class Question(BaseModel):
     history: list[Annotated[str, Field(max_length=1000)]] = Field(default_factory=list, max_length=4)
 
 
-def create_app(db_path=None, provider=None, storage=None):
+class Credentials(BaseModel):
+    username: str = Field(min_length=3, max_length=32)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class Registration(Credentials):
+    legacy_token: str | None = Field(default=None, max_length=128)
+
+
+class Logout(BaseModel):
+    all_sessions: bool = False
+
+
+logger = logging.getLogger('knowledge.security')
+
+
+def create_app(db_path=None, provider=None, storage=None, *, allow_legacy=False):
     store = storage if storage is not None else open_store(db_path)
+    auth = AuthStore(store)
+    limiter = RateLimiter()
     model = provider or Ollama()
-    api = FastAPI(title='AI Knowledge Assistant', version='0.3.0')
+    api = FastAPI(title='AI Knowledge Assistant', version='0.4.0')
     bearer = HTTPBearer(auto_error=False)
 
+    @api.middleware('http')
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
+        if request.url.path.startswith('/api/'):
+            response.headers['Cache-Control'] = 'no-store'
+        elif request.url.path not in {'/docs', '/redoc', '/docs/oauth2-redirect', '/openapi.json'}:
+            response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        return response
+
+    @api.exception_handler(RequestValidationError)
+    async def invalid_input(request: Request, exc: RequestValidationError):
+        return JSONResponse({'detail': 'Invalid request fields.'}, status_code=422)
+
+    def check_limit(key, maximum):
+        if not limiter.allow(key, maximum):
+            raise HTTPException(429, 'Too many requests. Try again shortly.', headers={'Retry-After': '60'})
+
+    def auth_limit(request):
+        check_limit(('auth', request.client.host if request.client else 'unknown'), 10)
+
+    def identity(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        user = auth.identify(credentials.credentials) if credentials else None
+        if not user:
+            raise HTTPException(401, 'Sign in again. Your session is missing or expired.')
+        return user
+
     def workspace(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
-        owner = store.identify(credentials.credentials) if credentials and len(credentials.credentials) <= 128 else None
+        token = credentials.credentials if credentials else ''
+        user = auth.identify(token)
+        if user:
+            return user.workspace
+        owner = store.identify(token) if allow_legacy and token and len(token) <= 128 else None
         if not owner:
-            raise HTTPException(401, 'Invalid workspace token.')
+            raise HTTPException(401, 'Sign in again. Your session is missing or expired.')
         return owner
+
+    @api.post('/api/auth/register', status_code=201)
+    def register(body: Registration, request: Request):
+        auth_limit(request)
+        try:
+            result = auth.register(body.username, body.password, body.legacy_token)
+        except AuthError as exc:
+            logger.info('registration rejected')
+            raise HTTPException(400, str(exc)) from exc
+        logger.info('account registered')
+        return result
+
+    @api.post('/api/auth/login')
+    def login(body: Credentials, request: Request):
+        auth_limit(request)
+        try:
+            result = auth.login(body.username, body.password)
+        except AuthError as exc:
+            logger.info('login rejected')
+            raise HTTPException(401, str(exc)) from exc
+        logger.info('login succeeded')
+        return result
+
+    @api.get('/api/auth/me')
+    def me(user=Depends(identity)):
+        return {'username': user.username, 'workspace': user.workspace, 'expires_at': user.expires_at}
+
+    @api.post('/api/auth/logout', status_code=204)
+    def logout(body: Logout, user=Depends(identity), credentials=Depends(bearer)):
+        auth.revoke(credentials.credentials, user, body.all_sessions)
+        logger.info('session revoked')
 
     @api.get('/api/health')
     def health():
         status = model_status(model)
         return {'status': 'ok', 'ollama_enabled': status['chat_ready'], 'ai': status, 'database': getattr(store, 'backend', 'sqlite')}
 
-    @api.post('/api/workspaces', status_code=201)
-    def new_workspace():
-        return {'token': store.create_workspace()}
+    if allow_legacy:
+        @api.post('/api/workspaces', status_code=201)
+        def new_workspace():
+            return {'token': store.create_workspace()}
 
     @api.get('/api/documents')
     def documents(owner=Depends(workspace)):
@@ -53,6 +139,7 @@ def create_app(db_path=None, provider=None, storage=None):
 
     @api.post('/api/documents', status_code=201)
     def upload(file: UploadFile = File(...), owner=Depends(workspace)):
+        check_limit(('upload', owner), 6)
         filename = (file.filename or 'document').replace('\\', '/').rsplit('/', 1)[-1][:200]
         data = file.file.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
@@ -74,6 +161,7 @@ def create_app(db_path=None, provider=None, storage=None):
 
     @api.post('/api/documents/{doc_id}/reindex')
     def reindex(doc_id: str, owner=Depends(workspace)):
+        check_limit(('reindex', owner), 6)
         chunks = store.document_chunks(owner, doc_id)
         if not chunks:
             raise HTTPException(404, 'Document not found.')
@@ -92,6 +180,7 @@ def create_app(db_path=None, provider=None, storage=None):
             raise HTTPException(404, 'Document not found.')
 
     def events(body, owner):
+        check_limit(('ask', owner), 20)
         start = time.perf_counter()
         body.question = body.question.strip()
         if not body.question:
