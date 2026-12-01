@@ -102,7 +102,7 @@ byId('ask-form').addEventListener('submit', async (event) => {
     try {
         const answer = await request('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: byId('question').value, generate: byId('generate').checked }) });
         show('answer', answer.answer);
-        show('mode', answer.mode === 'generated' ? 'AI generated' : answer.mode === 'no_match' ? 'No match' : 'Retrieved excerpts');
+        show('mode', answer.mode === 'generated' ? 'AI generated' : answer.mode === 'unverified' ? 'Unverified AI answer' : answer.mode === 'no_match' ? 'No match' : 'Retrieved excerpts');
         const sources = byId('sources');
         sources.replaceChildren();
         for (const source of answer.sources) {

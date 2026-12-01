@@ -69,6 +69,53 @@ def prepare(store, model, owner, body):
     return status, bounded, retrieval, truncated, prompt
 
 
+
+# Accept common citation notation without inventing evidence references.
+CITATION = re.compile(
+    r'\[(?:sources?\s*:?\s*)?(\d+(?:\s*(?:[,;]|\band\b|[-–—])\s*\d+)*)\]',
+    re.I,
+)
+
+
+def normalize_citations(answer, source_count):
+    numbers = []
+    invalid = False
+
+    def replace(match):
+        nonlocal invalid
+        groups = re.split(r'\s*(?:[,;]|\band\b)\s*', match.group(1), flags=re.I)
+        refs = []
+        for group in groups:
+            endpoints = re.split(r'\s*[-–—]\s*', group)
+            if any(len(part) > 5 for part in endpoints):
+                invalid = True
+                return match.group(0)
+            first, last = int(endpoints[0]), int(endpoints[-1])
+            if not 1 <= first <= last <= source_count:
+                invalid = True
+                return match.group(0)
+            refs.extend(range(first, last + 1))
+        numbers.extend(refs)
+        return ''.join(f'[{number}]' for number in dict.fromkeys(refs))
+
+    normalized = CITATION.sub(replace, answer)
+    return normalized, bool(numbers), invalid
+
+
+def collect_answer(model, prompt, sources):
+    parts = []
+    length = 0
+    tokens = model.stream_answer(prompt, sources) if hasattr(model, 'stream_answer') else [model.answer(prompt, sources)]
+    for token in tokens:
+        length += len(token)
+        if length > 24000:
+            raise ModelError('Response exceeded the size limit.')
+        parts.append(token)
+        yield token
+    if not ''.join(parts).strip():
+        raise ModelError('Empty model response.')
+
+
 def answer_events(model, body, prepared):
     status, sources, retrieval, truncated, prompt = prepared
     yield {'type': 'sources', 'sources': sources, 'retrieval': retrieval, 'context_truncated': truncated}
@@ -82,18 +129,22 @@ def answer_events(model, body, prepared):
         if body.generate and status['chat_ready']:
             try:
                 parts = []
-                tokens = model.stream_answer(prompt, sources) if hasattr(model, 'stream_answer') else [model.answer(prompt, sources)]
-                for token in tokens:
+                for token in collect_answer(model, prompt, sources):
                     parts.append(token)
-                    if sum(map(len, parts)) > 24000:
-                        raise ModelError('Response exceeded the size limit.')
                     yield {'type': 'delta', 'text': token}
-                candidate = ''.join(parts).strip()
-                citations = [int(n) for n in re.findall(r'\[(\d+)\]', candidate)]
-                if citations and all(1 <= n <= len(sources) for n in citations):
+                candidate, cited, invalid = normalize_citations(''.join(parts).strip(), len(sources))
+                if invalid:
+                    # Give small models one chance to correct an out-of-range reference.
+                    retry = prompt + f'\nUse only source numbers 1 through {len(sources)}. Never invent a citation.'
+                    candidate, cited, invalid = normalize_citations(
+                        ''.join(collect_answer(model, retry, sources)).strip(), len(sources))
+                if invalid:
+                    warning = 'The model cited an unavailable source. Showing source excerpts instead.'
+                elif cited:
                     answer, mode = candidate, 'generated'
                 else:
-                    warning = 'The model returned missing or invalid citations. Showing source excerpts instead.'
+                    answer, mode = candidate, 'unverified'
+                    warning = 'The model did not include numbered citations. This answer is unverified; compare it with the retrieved sources.'
             except ModelError:
                 warning = 'The model is unavailable or the response was incomplete. Showing source excerpts instead.'
         elif body.generate:

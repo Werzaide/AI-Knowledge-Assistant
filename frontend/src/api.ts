@@ -3,7 +3,7 @@ export type Source = { number: number; filename: string; page: number | null; te
 export type Answer = {
   answer: string;
   sources: Source[];
-  mode: 'generated' | 'extractive' | 'no_match';
+  mode: 'generated' | 'unverified' | 'extractive' | 'no_match';
   retrieval: string;
   latency_ms: number;
   context_truncated: boolean;

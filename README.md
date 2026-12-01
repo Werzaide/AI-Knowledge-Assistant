@@ -43,7 +43,7 @@ Upload `examples/documents/leave-policy.txt` and ask **How many annual leave day
 
 For a broad question, upload your own CV, select it, choose **Analyze document**, and ask **Based on my CV, what jobs could I apply for?** Local AI is needed to generate recommendations. The document mode includes the full context of small documents and a bounded sample of longer ones; the UI indicates when context is truncated. The model must cite source evidence and label recommendations as inferences. It does not search for current job openings.
 
-The interface streams preliminary text and validates citation numbers at completion. If generation fails or citations are missing or invalid, the final answer shows source excerpts instead. Valid citation numbers do not guarantee factual correctness.
+The interface streams preliminary text and validates citation numbers at completion. Common grouped citations are normalized. Out-of-range citations trigger one retry; if they remain invalid or generation fails, source excerpts are shown instead. Answers without numbered citations are displayed as unverified, with the retrieved evidence and an explicit warning. Valid citation numbers do not guarantee factual correctness.
 
 ## Development
 

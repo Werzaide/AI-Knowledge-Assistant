@@ -235,3 +235,43 @@ def test_ollama_auto_detection(monkeypatch):
     assert status['reachable'] and status['chat_ready'] and status['embedding_ready']
     monkeypatch.setenv('ENABLE_OLLAMA', '0')
     assert Ollama().status()['chat_ready'] is False
+
+
+
+def test_common_citation_formats():
+    from app.assistant import normalize_citations
+
+    assert normalize_citations('Use Python [1, 2] and SQL [Source 3].', 3) == (
+        'Use Python [1][2] and SQL [3].', True, False)
+    assert normalize_citations('See [1–3].', 3) == ('See [1][2][3].', True, False)
+    assert normalize_citations('See [1, 99].', 3)[2] is True
+
+
+def test_uncited_answer_is_visible_with_warning(tmp_path):
+    client = client_for(tmp_path, FakeModel('Consider junior software developer roles.'))
+    headers = workspace(client)
+    doc = upload(client, headers, 'example-cv.txt', b'Python and SQL experience.').json()
+    response = client.post('/api/ask', headers=headers, json={
+        'question': 'What type of jobs can I apply for?',
+        'scope': 'document',
+        'document_id': doc['id'],
+    }).json()
+    assert response['mode'] == 'unverified'
+    assert response['answer'] == 'Consider junior software developer roles.'
+    assert 'unverified' in response['warning']
+    assert response['sources'][0]['filename'] == 'example-cv.txt'
+
+
+def test_retry_repairs_invalid_citation(tmp_path):
+    class RetryModel(FakeModel):
+        def answer(self, question, sources):
+            if 'Never invent a citation.' in question:
+                return 'Annual leave is 25 days [Source 1].'
+            return 'Annual leave is 25 days [99].'
+
+    client = client_for(tmp_path, RetryModel())
+    headers = workspace(client)
+    upload(client, headers)
+    response = ask(client, headers)
+    assert response['mode'] == 'generated'
+    assert response['answer'] == 'Annual leave is 25 days [1].'

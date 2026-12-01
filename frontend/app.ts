@@ -54,7 +54,7 @@ byId<HTMLFormElement>('ask-form').addEventListener('submit', async event => {
   event.preventDefault(); if (busy) return; lock(true); byId('result').hidden = true; show('ask-status','Searching documents…');
   try {
     const answer = await request<Answer>('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:byId<HTMLTextAreaElement>('question').value,generate:byId<HTMLInputElement>('generate').checked})});
-    show('answer',answer.answer); show('mode',answer.mode === 'generated' ? 'AI generated' : answer.mode === 'no_match' ? 'No match' : 'Retrieved excerpts');
+    show('answer',answer.answer); show('mode',answer.mode === 'generated' ? 'AI generated' : answer.mode === 'unverified' ? 'Unverified AI answer' : answer.mode === 'no_match' ? 'No match' : 'Retrieved excerpts');
     const sources = byId('sources'); sources.replaceChildren();
     for (const source of answer.sources) {
       const details = document.createElement('details'); details.className='source';

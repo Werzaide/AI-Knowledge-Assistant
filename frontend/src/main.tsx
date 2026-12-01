@@ -30,7 +30,7 @@ function Evidence({ sources }: { sources: Source[] }) {
 
 function Result({ answer }: { answer: Answer }) {
   return <div className="assistant-message">
-    <div className="message-label">Knowledge Assistant <span className="tag">{answer.mode === 'generated' ? 'Local AI' : answer.mode === 'no_match' ? 'No match' : 'Source excerpts'}</span></div>
+    <div className="message-label">Knowledge Assistant <span className="tag">{answer.mode === 'generated' ? 'Local AI' : answer.mode === 'unverified' ? 'Unverified AI answer' : answer.mode === 'no_match' ? 'No match' : 'Source excerpts'}</span></div>
     <div className="answer-text">{answer.answer}</div>
     {answer.warning && <p className="notice">{answer.warning}</p>}
     {answer.context_truncated && <p className="notice">Only part of this document was included in the context.</p>}

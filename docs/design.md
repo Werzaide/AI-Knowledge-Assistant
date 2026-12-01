@@ -6,7 +6,7 @@
 2. Each page is split into 180-word windows with 35 words of overlap. Original file bytes are not retained by the application.
 3. SQLite stores the document metadata and text passages. FTS5 indexes the passages. When Ollama is enabled, embeddings and their model name are stored alongside each passage.
 4. A question runs lexical search and, when possible, vector search. Reciprocal rank fusion combines the two rankings, returning up to five passages.
-5. The optional chat model receives the question and retrieved evidence. NDJSON events stream evidence, provisional model text and a final result. The API accepts generated text only when it contains in-range numbered citations; otherwise it returns the retrieved excerpts.
+5. The optional chat model receives the question and retrieved evidence. NDJSON events stream evidence, provisional model text and a final result. The API normalizes common citation formats and retries once for out-of-range references. An answer with no numbered citations is labeled unverified; persistent invalid references or model failures fall back to source excerpts.
 
 The small-corpus vector search uses exact cosine similarity, not a dedicated vector index. The similarity cutoff (0.45) and fusion constant (60) are initial heuristic settings. They should be tuned on a larger labeled corpus rather than treated as universal defaults. English stemming can hurt retrieval in other languages.
 
@@ -31,4 +31,4 @@ Automatic mode recognizes a small set of common broad questions in English and P
 
 The React frontend is built with Vite and served by FastAPI. The original static UI remains available as a fallback when a build is missing. Chat history is stored in the browser by workspace, with up to 30 conversations and 30 turns each. It includes retrieved excerpts; keep it private and clear it when no longer needed. Removing a document clears the current browser's history for that workspace but cannot erase copies in other browsers. No server-side conversation storage is added at this stage.
 
-Streamed deltas are marked as provisional until a final citation-number check. This check is not entailment verification. A model may still make unsupported claims, and prompt injection remains possible. Real Ollama behavior must be evaluated separately from mocked API tests.
+Streamed deltas are marked as provisional until a final citation-number check. Uncited answers are explicitly labeled unverified; no citation is fabricated to make a response pass. This check is not entailment verification. A model may still make unsupported claims, and prompt injection remains possible. Real Ollama behavior must be evaluated separately from mocked API tests.
