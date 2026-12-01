@@ -35,7 +35,7 @@ jobs:
       - run: python -m pytest -q
       - run: python -m examples.evaluate
       - run: python -m examples.benchmark --output data/ci-benchmark
-  windows-launcher-syntax:
+  windows-launcher:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,3 +49,11 @@ jobs:
             $errors | ForEach-Object { Write-Host $_.Message }
             exit 1
           }
+      - name: Build and smoke-test Windows executable
+        shell: powershell
+        run: .\scripts\build-launcher.ps1 -NoShortcut
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-launcher
+          path: KnowledgeAssistant.exe
+          if-no-files-found: error

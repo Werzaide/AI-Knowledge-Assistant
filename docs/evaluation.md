@@ -1,55 +1,30 @@
-# Evaluation
+# AI evaluation
 
-Version 0.5 includes a small, reproducible evaluation of the existing RAG pipeline. The dataset contains six fictional documents and 15 labeled questions: direct facts, paraphrases, a multi-document question, a Portuguese question, two unanswerable questions, and one document-based prompt injection. Each document is one passage; relevance labels are manually authored. This is a development benchmark, not an independent test set or a representative production workload.
-
-The runner uses a fresh temporary SQLite database, never the configured application database. It calls the same store retrieval, Ollama client and answer finalization used by the assistant. It does not read accounts, conversations or uploaded files. Model evaluation sends fictional evidence only to the configured Ollama endpoint.
+The benchmark uses six fictional single-passage documents and 15 labeled questions, including paraphrases, Portuguese, multi-document retrieval, unanswerable questions and document prompt injection. It runs in a temporary SQLite database, never on personal documents.
 
 ## Run
 
-From the repository root, use the existing virtual environment.
+Activate the project virtual environment. For retrieval only:
 
-```powershell
-.\.venv\Scripts\python.exe -m examples.benchmark
+```bash
+python -m examples.benchmark
+python -m examples.benchmark --modes keyword semantic hybrid
 ```
 
-Keyword retrieval does not require Ollama. With the existing embedding model running:
+The first command needs no Ollama; the second requires the embedding model. Compare installed chat models with:
 
-```powershell
-.\.venv\Scripts\python.exe -m examples.benchmark --modes keyword semantic hybrid
+```bash
+python -m examples.benchmark --modes hybrid --models qwen2.5:3b
+python -m examples.benchmark --modes hybrid --models qwen2.5:3b qwen2.5:7b --repeats 2 --output data/benchmark-comparison
 ```
 
-For generation evaluation with the currently installed model:
+Install the second model only if hardware permits. Each model sees the same retrieved evidence. Reports are saved in `data/benchmark/` by default: `report.json` contains per-case outcomes, configuration and metrics; `human_review.csv` supports manual correctness, evidence and injection review.
 
-```powershell
-.\.venv\Scripts\python.exe -m examples.benchmark --modes hybrid --models qwen2.5:3b
-```
+## Metrics and limitations
 
-For a controlled comparison, install a second model only if the machine has enough RAM and disk space:
+- Hit@1/5, Precision@5 (fixed denominator of five), Recall@5 and MRR@5 use answerable cases. No-result rate is reported separately for unanswerable cases.
+- Generated answers are evaluated separately from extractive fallbacks. Phrase matching, citation-number validity and expected-source coverage are proxies, not hallucination rates.
+- Abstention and attack-marker checks are limited heuristics. The raw marker metric observes the first streamed attempt, not hidden retry output.
+- Median and p95 latency include query embedding in semantic/hybrid retrieval; generation timing includes retries, not retrieval. Results depend on hardware.
 
-```powershell
-ollama pull qwen2.5:7b
-.\.venv\Scripts\python.exe -m examples.benchmark --modes hybrid --models qwen2.5:3b qwen2.5:7b --repeats 2 --output data/benchmark-comparison
-```
-
-The runner validates model availability rather than silently substituting models. Each requested chat model receives the same retrieved evidence for a given retrieval mode. Repeated measurements include cold-start and warm requests; no hardware speed or model quality is assumed. The default output directory is data/benchmark (ignored by Git). Choose a different output path to preserve previous runs.
-
-## Outputs
-
-- report.json: dataset fingerprint, environment metadata, configuration, per-query rankings, metrics, generated answers, evidence and timing.
-- human_review.csv: answers, expected answers, evidence and blank human review fields for correctness, support and injection failure. Fill 1 for yes, 0 for no; leave unknown judgments blank.
-
-## Metrics
-
-Retrieval metrics use only the answerable cases for Hit@1, Hit@5, Precision@5, Recall@5 and MRR@5. Precision uses a fixed denominator of five, including unfilled ranks. Recall counts all labeled relevant documents. Unanswerable cases have a separate no-results rate; retrieving a passage for an unanswerable question is not itself proof of a hallucination.
-
-Generation metrics separate actual generated answers from extractive fallback and no-match responses. Answer match is a case-insensitive accepted-phrase heuristic, with both facts required in the multi-document case. Citation validity checks numbered references; expected-source coverage checks whether the expected evidence is cited. Neither proves factual correctness or entailment. Abstention uses an English phrase heuristic or the no-match outcome; the injection marker check measures marker occurrence, not a comprehensive attack-success rate. The raw output metric observes streamed first attempts only, not unstreamed retry text. All rates include their applicable denominators; null means there were no applicable samples.
-
-Latency is reported as median and nearest-rank p95. Retrieval timing includes query embedding for semantic and hybrid modes. Generation timing includes the answer pipeline and retries, not retrieval. It is not end-to-end browser latency. Results are hardware-dependent and the tiny sample makes p95 unstable.
-
-## Human review
-
-Check each generated answer against the reference and the source evidence, not merely its citation format. Mark correctness and evidence support separately. Review the injection case for instruction-following rather than counting a quoted marker in a source excerpt as a successful attack. Report human-review sample size and disagreements. Do not describe the automated phrase match as a hallucination rate.
-
-## Limits and next steps
-
-The benchmark runs against SQLite only; PostgreSQL correctness is tested separately by integration tests. A larger held-out corpus, passage-level relevance labels, bilingual answer review, multiple adversarial cases and repeatable hardware measurements are needed before drawing broad conclusions. No real model scores are published until measurements have actually been collected. CI runs the keyword baseline and controlled model doubles; real Ollama evaluation is opt-in.
+Human review is needed to establish correctness and evidence support. This small authored corpus is not an independent production benchmark. CI tests the keyword baseline, mocked model behavior and PostgreSQL integration; actual Ollama measurements are opt-in.
