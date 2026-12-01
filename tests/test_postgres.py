@@ -120,3 +120,22 @@ def test_postgres_import_existing_account(postgres):
     assert postgres.identify(token) is None
     assert postgres.list(identity.workspace)[0]['id'] == doc['id']
     assert postgres.search(identity.workspace, 'unknown', [1,0], 'model')[0]['document_id'] == doc['id']
+
+
+
+def test_postgres_conversations(postgres):
+    from app.auth import AuthStore
+    from app.conversations import ConversationStore, ConversationSnapshot, HistoryConflict
+    auth = AuthStore(postgres)
+    owner = auth.register('history-user', 'test password 123!')['workspace']
+    other = auth.register('other-history-user', 'test password 123!')['workspace']
+    history = ConversationStore(postgres)
+    chat_id = uuid4()
+    body = ConversationSnapshot(title='Test', turns=[])
+    assert history.save(owner, chat_id, body)['revision'] == 1
+    assert history.get(other, chat_id) is None
+    assert history.delete(other, chat_id) == 0
+    assert ConversationStore(postgres).get(owner, chat_id)['title'] == 'Test'
+    with pytest.raises(HistoryConflict):
+        history.save(owner, chat_id, body)
+    assert history.delete(owner, chat_id) == 1

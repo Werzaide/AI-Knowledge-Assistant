@@ -6,19 +6,20 @@ import type { AIStatus, Answer, DocumentInfo, Question, Source } from './api';
 import './style.css';
 
 type Turn = { question: string; result: Answer };
-type Chat = { id: string; title: string; turns: Turn[] };
+type Chat = { id: string; title: string; turns: Turn[]; revision: number; updated_at?: number };
+type ChatSummary = Omit<Chat, 'turns'>;
 const TOKEN_KEY = 'knowledge-workspace';
 type Session = { username: string; workspace: string; expires_at: number };
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong.';
-const freshChat = (): Chat => ({ id: crypto.randomUUID(), title: 'New conversation', turns: [] });
+const freshChat = (): Chat => ({ id: crypto.randomUUID(), title: 'New conversation', turns: [], revision: 0 });
 const historyKey = (token: string) => 'knowledge-chats:' + token;
 
 function readChats(token: string): Chat[] {
   try {
     const chats = JSON.parse(sessionStorage.getItem(historyKey(token)) || '[]') as Chat[];
-    if (Array.isArray(chats) && chats.length) return chats;
+    if (Array.isArray(chats) && chats.length) return chats.filter(chat => chat && typeof chat.id === 'string' && Array.isArray(chat.turns)).map(chat => ({...chat, revision: chat.revision || 0}));
   } catch { /* Start a new conversation if saved data is unreadable. */ }
-  return [freshChat()];
+  return [];
 }
 
 function Evidence({ sources }: { sources: Source[] }) {
@@ -45,8 +46,10 @@ function Workspace({ session, onLogout, theme, onTheme }: {
 }) {
   const token = session.workspace;
   const [legacyImport, setLegacyImport] = useState(localStorage.getItem(TOKEN_KEY) || '');
-  const [chats, setChats] = useState(() => readChats(token));
-  const [active, setActive] = useState(chats[0].id);
+  const [current, setCurrent] = useState<Chat>(freshChat);
+  const [chats, setChats] = useState<ChatSummary[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [unsaved, setUnsaved] = useState(false);
   const [docs, setDocs] = useState<DocumentInfo[]>([]);
   const [health, setHealth] = useState<AIStatus | null>(null);
   const [database, setDatabase] = useState('');
@@ -63,12 +66,6 @@ function Workspace({ session, onLogout, theme, onTheme }: {
   const [showSetup, setShowSetup] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const current = chats.find(chat => chat.id === active) || chats[0];
-
-  useEffect(() => {
-    try { sessionStorage.setItem(historyKey(token), JSON.stringify(chats)); }
-    catch { setStatus('Browser storage is full; chat history may not be saved.'); }
-  }, [chats, token]);
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'instant' });
   }, [current.turns, draft, pendingQuestion]);
@@ -86,8 +83,56 @@ function Workspace({ session, onLogout, theme, onTheme }: {
     setGenerate(info.ai.chat_ready);
   }
 
+  async function fetchHistory() {
+    const next = await api<ChatSummary[]>('/conversations', token);
+    setChats(next);
+    return next;
+  }
+
+  async function saveChat(chat: Chat) {
+    const saved = await api<Chat>('/conversations/' + chat.id, token, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({title: chat.title, turns: chat.turns, revision: chat.revision}),
+    });
+    setCurrent(saved);
+    setUnsaved(false);
+    setChats(items => {
+      const summary = {id: saved.id, title: saved.title, revision: saved.revision, updated_at: saved.updated_at};
+      return [summary, ...items.filter(item => item.id !== saved.id)];
+    });
+  }
+
+  async function loadHistory() {
+    setLoadingHistory(true);
+    try {
+      let next = await fetchHistory();
+      const old = readChats(token).filter(chat => chat.turns.length);
+      const remaining: Chat[] = [];
+      for (const chat of old) {
+        if (next.some(item => item.id === chat.id)) continue;
+        try {
+          await api('/conversations/' + chat.id, token, {
+            method: 'PUT', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({title: chat.title, turns: chat.turns, revision: 0}),
+          });
+        } catch { remaining.push(chat); }
+      }
+      if (remaining.length) {
+        sessionStorage.setItem(historyKey(token), JSON.stringify(remaining));
+        setStatus('Some older conversations could not be imported. Their browser copy remains.');
+      } else {
+        sessionStorage.removeItem(historyKey(token));
+      }
+      if (old.length) next = await fetchHistory();
+      if (next.length) setCurrent(await api<Chat>('/conversations/' + next[0].id, token));
+      else setCurrent(freshChat());
+    } catch (error) { setError(errorText(error)); }
+    finally { setLoadingHistory(false); }
+  }
+
   useEffect(() => {
     void Promise.all([refreshDocs(), refreshHealth()]).catch(error => setError(errorText(error)));
+    void loadHistory();
   }, [token]);
 
   async function run(action: () => Promise<void>) {
@@ -97,17 +142,50 @@ function Workspace({ session, onLogout, theme, onTheme }: {
     finally { setBusy(false); }
   }
 
-  function newChat() {
-    if (busy) return;
-    const chat = freshChat();
-    setChats(items => [chat, ...items].slice(0, 30));
-    setActive(chat.id);
-    setQuestion('');
+  function canLeave() {
+    return !unsaved || confirm('This conversation has unsaved changes. Discard them?');
   }
 
-  function clearChats() {
-    if (!confirm('Delete all conversations in this tab?')) return;
-    const chat = freshChat(); setChats([chat]); setActive(chat.id);
+  function newChat() {
+    if (busy || loadingHistory || !canLeave()) return;
+    setCurrent(freshChat());
+    setUnsaved(false);
+    setQuestion('');
+    setError('');
+  }
+
+  async function openChat(id: string) {
+    if (busy || loadingHistory || id === current.id || !canLeave()) return;
+    await run(async () => {
+      setCurrent(await api<Chat>('/conversations/' + id, token));
+      setUnsaved(false);
+      setQuestion('');
+    });
+  }
+
+  async function deleteChat(id: string) {
+    if (!confirm('Permanently delete this conversation from your account?')) return;
+    await run(async () => {
+      await api('/conversations/' + id, token, {method: 'DELETE'});
+      const next = await fetchHistory();
+      if (current.id === id) {
+        setCurrent(next.length ? await api<Chat>('/conversations/' + next[0].id, token) : freshChat());
+        setUnsaved(false);
+        setQuestion('');
+      }
+    });
+  }
+
+  async function clearChats() {
+    if (!confirm('Permanently delete all conversations from your account?')) return;
+    await run(async () => {
+      await api('/conversations', token, {method: 'DELETE'});
+      sessionStorage.removeItem(historyKey(token));
+      setChats([]);
+      setCurrent(freshChat());
+      setUnsaved(false);
+      setQuestion('');
+    });
   }
 
   async function upload(event: FormEvent) {
@@ -128,11 +206,10 @@ function Workspace({ session, onLogout, theme, onTheme }: {
   async function submit(event: FormEvent) {
     event.preventDefault();
     const text = question.trim();
-    if (!text || busy) return;
+    if (!text || busy || loadingHistory || unsaved) return;
     if (scope === 'document' && !selected && docs.length !== 1) { setError('Select a document to analyze.'); return; }
     await run(async () => {
       setPendingQuestion(text); setDraft(''); setDraftSources([]);
-      const chatId = current.id;
       try {
         const result = await askStream(token, {
           question: text, generate, scope, document_id: selected || null,
@@ -141,11 +218,12 @@ function Workspace({ session, onLogout, theme, onTheme }: {
           if (event.type === 'delta') setDraft(value => value + event.text);
           if (event.type === 'sources') setDraftSources(event.sources);
         });
-        setChats(items => items.map(chat => chat.id === chatId ? {
-          ...chat, title: chat.turns.length ? chat.title : text.slice(0, 60),
-          turns: [...chat.turns, { question: text, result }].slice(-30),
-        } : chat));
+        const next = {...current, title: current.turns.length ? current.title : text.slice(0, 60),
+          turns: [...current.turns, {question: text, result}].slice(-30)};
+        setCurrent(next);
+        setUnsaved(true);
         setQuestion('');
+        await saveChat(next);
       } finally { setPendingQuestion(''); setDraft(''); setDraftSources([]); }
     });
   }
@@ -166,6 +244,7 @@ function Workspace({ session, onLogout, theme, onTheme }: {
   }
 
   async function signOut(all_sessions: boolean) {
+    if (!canLeave()) return;
     await run(async () => {
       await api('/auth/logout', token, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({all_sessions})});
       onLogout();
@@ -175,10 +254,16 @@ function Workspace({ session, onLogout, theme, onTheme }: {
   return <div className="shell">
     <aside className="sidebar">
       <div className="brand"><div className="logo">K</div><div><strong>Knowledge Assistant</strong><small>Local document intelligence</small></div></div>
-      <button className="primary full" disabled={busy} onClick={newChat}>+ New conversation</button>
-      <div className="section-title">Conversations <button className="text-button" disabled={busy} onClick={clearChats}>Clear</button></div>
-      <nav className="chats" aria-label="Conversations">{chats.map(chat =>
-        <button key={chat.id} disabled={busy} className={'chat-link ' + (chat.id === active ? 'active' : '')} onClick={() => setActive(chat.id)}>{chat.title}</button>)}</nav>
+      <button className="primary full" disabled={busy || loadingHistory} onClick={newChat}>+ New conversation</button>
+      <div className="section-title">Conversations <button className="text-button" disabled={busy || loadingHistory} onClick={clearChats}>Clear</button></div>
+      <nav className="chats" aria-label="Conversations">
+        {loadingHistory && <p className="muted small">Loading conversations…</p>}
+        {!loadingHistory && !chats.length && <p className="muted small">No saved conversations.</p>}
+        {chats.map(chat => <div className="chat-item" key={chat.id}>
+          <button disabled={busy || loadingHistory} className={'chat-link ' + (chat.id === current.id ? 'active' : '')} onClick={() => void openChat(chat.id)}>{chat.title}</button>
+          <button className="chat-delete" disabled={busy || loadingHistory} aria-label={'Delete ' + chat.title} title="Delete conversation" onClick={() => void deleteChat(chat.id)}>×</button>
+        </div>)}
+      </nav>
       <div className="section-title">Documents <span>{docs.length}</span></div>
       <form className="upload" onSubmit={upload}><input aria-label="Upload document" ref={inputRef} type="file" accept=".pdf,.docx,.txt,.md" required disabled={busy}/><button disabled={busy} type="submit">Index file</button></form>
       <p className="muted small">PDF, DOCX, TXT, MD · 10 MiB max</p>
@@ -188,12 +273,12 @@ function Workspace({ session, onLogout, theme, onTheme }: {
           <button className="document-select" disabled={busy} onClick={() => setSelected(selected === doc.id ? '' : doc.id)}>{doc.filename}<small>{doc.chunks} passages · {doc.embedded_chunks} embedded</small></button>
           <div className="doc-actions">
             <button disabled={busy || !health?.embedding_ready} title="Generate embeddings for existing text" onClick={() => run(async () => { setStatus('Generating embeddings…'); await api('/documents/' + doc.id + '/reindex', token, {method: 'POST'}); await refreshDocs(); setStatus('Embeddings updated.'); })}>Reindex</button>
-            <button disabled={busy} className="danger" onClick={() => { if (!confirm('Remove this document and clear conversations in this tab?')) return; void run(async () => { await api('/documents/' + doc.id, token, {method: 'DELETE'}); const chat = freshChat(); setChats([chat]); setActive(chat.id); await refreshDocs(); }); }}>Remove</button>
+            <button disabled={busy} className="danger" onClick={() => { if (!confirm('Remove this document? Saved conversations may still contain excerpts. Delete those conversations separately if needed.')) return; void run(async () => { await api('/documents/' + doc.id, token, {method: 'DELETE'}); await refreshDocs(); }); }}>Remove</button>
           </div>
         </div>)}
       </div>
       <details className="workspace"><summary>Account · {session.username}</summary>
-        <p className="muted small">Conversations are stored in this tab and cleared on sign-out.</p>
+        <p className="muted small">Conversations are saved privately to your account.</p>
         <form onSubmit={importWorkspace}>
           <input type="password" aria-label="Previous workspace token" placeholder="Previous workspace token" value={legacyImport} onChange={event => setLegacyImport(event.target.value)} autoComplete="off" maxLength={128} required disabled={busy}/>
           <button type="submit" disabled={busy || !legacyImport.trim()}>Import previous workspace</button>
@@ -201,7 +286,7 @@ function Workspace({ session, onLogout, theme, onTheme }: {
         <button disabled={busy} onClick={() => void signOut(false)}>Sign out</button>
         <button disabled={busy} onClick={() => { if (confirm('Sign out all devices?')) void signOut(true); }}>Sign out all devices</button>
       </details>
-      <div className="sidebar-footer"><button disabled={busy} onClick={onTheme}>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</button><span>v0.4.1 · {database || 'local'}</span></div>
+      <div className="sidebar-footer"><button disabled={busy} onClick={onTheme}>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</button><span>v0.4.2 · {database || 'local'}</span></div>
     </aside>
     <main className="main">
       <header className="top"><div><strong>{current.title}</strong><small>{selected ? docs.find(doc => doc.id === selected)?.filename : 'All indexed documents'}</small></div>
@@ -222,11 +307,12 @@ function Workspace({ session, onLogout, theme, onTheme }: {
       </div>
       <div className="composer">
         {error && <p className="error" role="alert">{error}</p>}{status && <p className="notice" role="status">{status}</p>}
+        {unsaved && <p className="notice">Conversation not saved. <button disabled={busy} onClick={() => void run(() => saveChat(current))}>Retry save</button> or start a new conversation.</p>}
         <form onSubmit={submit}>
           <div className="options"><label>Document <select value={selected} disabled={busy} onChange={event => setSelected(event.target.value)}><option value="">All documents</option>{docs.map(doc => <option key={doc.id} value={doc.id}>{doc.filename}</option>)}</select></label>
             <label>Mode <select value={scope} disabled={busy} onChange={event => setScope(event.target.value as Question['scope'])}><option value="auto">Automatic</option><option value="search">Search passages</option><option value="document">Analyze document</option></select></label>
             <label className="check"><input type="checkbox" checked={generate && !!health?.chat_ready} disabled={busy || !health?.chat_ready} onChange={event => setGenerate(event.target.checked)}/> Local AI</label></div>
-          <div className="input-row"><textarea aria-label="Question" rows={2} maxLength={1000} value={question} onChange={event => setQuestion(event.target.value)} placeholder="Ask a question about your documents…" required disabled={busy}/><button className="primary send" type="submit" disabled={busy || !question.trim()}>{busy ? 'Working…' : 'Send'}</button></div>
+          <div className="input-row"><textarea aria-label="Question" rows={2} maxLength={1000} value={question} onChange={event => setQuestion(event.target.value)} placeholder="Ask a question about your documents…" required disabled={busy}/><button className="primary send" type="submit" disabled={busy || loadingHistory || unsaved || !question.trim()}>{busy ? 'Working…' : 'Send'}</button></div>
         </form>
         <p className="small muted center">Check the cited passages. Model output can be inaccurate.</p>
       </div>

@@ -89,6 +89,6 @@ GitHub Actions runs the frontend build, API tests, PostgreSQL integration tests 
 
 ## Scope and privacy
 
-This is a local development prototype, not a production service. Accounts use Argon2id password hashing and expiring, revocable bearer sessions. Document access is scoped to the account; process-local rate limits reduce abuse. Conversation history (including source excerpts) stays in the current browser tab and is cleared on sign-out. See [security notes](docs/security.md) for the threat model and upgrade instructions.
+This is a local development prototype, not a production service. Accounts use Argon2id password hashing and expiring, revocable bearer sessions. Document access is scoped to the account; process-local rate limits reduce abuse. Conversation history (including source excerpts) is saved in the account database and can be reopened or deleted after signing in again. Deleting a document does not automatically delete historical excerpts; remove the corresponding conversations separately. See [security notes](docs/security.md) for the threat model and upgrade instructions.
 
 The model has no executable tools, but prompt injection can still affect output. There is no OCR for scanned PDFs, and there is no guarantee of accurate generated answers. See [design notes](docs/design.md) for limitations.

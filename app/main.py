@@ -2,6 +2,7 @@ import json
 import logging
 import time
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, Request
 from fastapi.responses import StreamingResponse, JSONResponse, Response
@@ -15,6 +16,7 @@ from .assistant import answer_events, model_status, prepare
 from .documents import MAX_BYTES, chunk_pages, extract
 from .ollama import ModelError, Ollama
 from .database import open_store
+from .conversations import ConversationStore, ConversationSnapshot, HistoryConflict
 from .auth import AuthStore, AuthError, RateLimiter, REMEMBER_SECONDS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,9 +56,10 @@ logger = logging.getLogger('knowledge.security')
 def create_app(db_path=None, provider=None, storage=None, *, allow_legacy=False):
     store = storage if storage is not None else open_store(db_path)
     auth = AuthStore(store)
+    conversations = ConversationStore(store)
     limiter = RateLimiter()
     model = provider or Ollama()
-    api = FastAPI(title='AI Knowledge Assistant', version='0.4.1')
+    api = FastAPI(title='AI Knowledge Assistant', version='0.4.2')
     bearer = HTTPBearer(auto_error=False)
 
     @api.middleware('http')
@@ -181,6 +184,36 @@ def create_app(db_path=None, provider=None, storage=None, *, allow_legacy=False)
         @api.post('/api/workspaces', status_code=201)
         def new_workspace():
             return {'token': store.create_workspace()}
+
+    @api.get('/api/conversations')
+    def list_conversations(user=Depends(identity)):
+        return conversations.list(user.workspace)
+
+    @api.get('/api/conversations/{chat_id}')
+    def get_conversation(chat_id: UUID, user=Depends(identity)):
+        result = conversations.get(user.workspace, chat_id)
+        if result is None:
+            raise HTTPException(404, 'Conversation not found.')
+        return result
+
+    @api.put('/api/conversations/{chat_id}')
+    def save_conversation(chat_id: UUID, body: ConversationSnapshot, user=Depends(identity)):
+        check_limit(('history', user.workspace), 120)
+        try:
+            return conversations.save(user.workspace, chat_id, body)
+        except HistoryConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @api.delete('/api/conversations', status_code=204)
+    def clear_conversations(user=Depends(identity)):
+        conversations.delete(user.workspace)
+
+    @api.delete('/api/conversations/{chat_id}', status_code=204)
+    def delete_conversation(chat_id: UUID, user=Depends(identity)):
+        if not conversations.delete(user.workspace, chat_id):
+            raise HTTPException(404, 'Conversation not found.')
 
     @api.get('/api/documents')
     def documents(owner=Depends(workspace)):

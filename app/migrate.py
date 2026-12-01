@@ -6,6 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from .auth import AuthStore
+from .conversations import ConversationStore
 from .postgres import PostgresStore, vector_literal
 
 
@@ -15,6 +16,7 @@ def migrate(source, target):
         raise FileNotFoundError('SQLite source does not exist.')
     counts = {}
     AuthStore(target)
+    ConversationStore(target)
     # Read a consistent snapshot; the source database is never modified.
     with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as src:
         src.row_factory = sqlite3.Row
@@ -50,6 +52,14 @@ def migrate(source, target):
                         cursor.executemany('INSERT INTO accounts(workspace,username,password_hash) VALUES (%s,%s,%s)', [tuple(row) for row in batch])
                         count += len(batch)
                 counts['accounts'] = count
+            if src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations'").fetchone():
+                rows = src.execute('SELECT workspace,id,title,payload,revision,updated_at FROM conversations')
+                count = 0
+                with dst.cursor() as cursor:
+                    while batch := rows.fetchmany(100):
+                        cursor.executemany('INSERT INTO conversations(workspace,id,title,payload,revision,updated_at) VALUES (%s,%s,%s,%s,%s,%s)', [tuple(row) for row in batch])
+                        count += len(batch)
+                counts['conversations'] = count
             dst.execute("SELECT setval(pg_get_serial_sequence('chunks','id'), COALESCE(max(id),1), count(*)>0) FROM chunks")
     return counts
 

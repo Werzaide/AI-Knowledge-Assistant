@@ -40,3 +40,7 @@ PostgreSQL is an optional backend selected by DATABASE_URL. It uses GIN-indexed 
 ## Account security (v0.4)
 
 The preceding workspace-token design describes earlier versions. Account authentication now replaces legacy bearer access by default. See [security notes](security.md) for the current model, account claiming and remaining security limitations.
+
+## Persistent conversation history (v0.4.2)
+
+Conversations are now stored per workspace in the selected database. The sidebar loads metadata first, then retrieves a snapshot when opened. Completed turns are saved by the client with an optimistic revision number; conflicting saves are rejected rather than silently overwritten. A failed save remains visible until retried or discarded. Up to 100 conversations per workspace and 30 turns per conversation are supported, with a 2 MiB serialized snapshot limit. History contains source excerpts and is retained until explicitly deleted. This replaces tab-only history; older browser copies can only be imported while still available.
